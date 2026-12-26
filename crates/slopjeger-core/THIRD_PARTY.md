@@ -1,0 +1,11 @@
+# Pathologist source in slopjeger-core
+
+Copied from [Pathologist at 306f0cb4e991e49a17d4a0d3f30e7cff5dfb7325](https://github.com/LHCWN/pathologist/tree/306f0cb4e991e49a17d4a0d3f30e7cff5dfb7325). Copyright (c) 2024 trace contributors. Preserve the [MIT notice](LICENSE-Pathologist) with distributions.
+
+| Original file | Local file | Selected code and changes |
+| --- | --- | --- |
+| `crates/trace-cxx/src/parse.rs` | `src/frontend/mod.rs` | Thread-local C++ parser, language initialization and reset. Parse original bytes. Omit C mode, syntax rewriting, lowering and previous-tree reuse. |
+| `crates/trace-preproc/src/line_map.rs` | `src/frontend/line_map.rs` | Token origin records, interning, insertion, predecessor lookup and origin access. Use standard HashMap, private tables and u32 insertion offsets. Validate offset order and table indices. Omit serialization, signature hashing and map editing. |
+| `crates/trace-cxx/src/deps.rs` | `src/dependencies.rs` | Adapted `reachable_paths` and local-first search from `resolve_include`. Use Tree-sitter include nodes, snapshot membership and ordered roots. Preserve sites and add reverse traversal. Omit host probes, partition logic and basename guesses. |
+
+Run `cargo test --locked -p slopjeger-core --test frontend --test dependencies`. The map test supplies synthetic records. Full preprocessing, end-of-token mapping and parity with the upstream frontend remain open. Review changes manually when updating the source revision.

@@ -1,0 +1,39 @@
+# Competitor comparison
+
+[Documentation](../README.md)
+
+## Positioning against existing tools
+
+These are hypotheses for evaluation. Verify coverage per version and configuration before making comparative claims.
+
+| Tool | Existing strength | Implication for slopjeger |
+| --- | --- | --- |
+| [clang-tidy](https://clang.llvm.org/extra/clang-tidy/) | Compiler-backed diagnostics and fix-its with precise C++ semantics where compiler configuration is available | Reuse check ideas, not the compiler; do not replace accurate compiler-backed checks with unreliable heuristics |
+| [Cppcheck](https://cppcheck.sourceforge.io/manual.html) | C/C++ analysis, including manual file/directory runs without a compilation database | Lack of compile commands is a convenience, not unique novelty |
+| [Korsai](https://github.com/PfauLabs/korsai) | Rust compiler-backed structural analysis and agent-oriented diagnostic contracts | Take inspiration from meaningful software defects and actionable evidence |
+| [sloplint](https://github.com/gosuda/sloplint/blob/main/README.md) | Multi-language syntax-based linting, including C++, baseline/ratchet and agent workflows | Important direct comparator; verify actual C++ rules, whether extension/reuse is viable, and where deeper C++ knowledge adds value |
+| [ast-grep](https://ast-grep.github.io/) | Structural queries and lint rules on Tree-sitter | Consider using its pattern ideas for simple checks; additional local/project facts justify a dedicated engine |
+| [Desloppify](https://github.com/peteromallet/desloppify) | Mechanical checks combined with subjective LLM-assisted review, including C++ support | Focus on fast local deterministic analysis, not an opaque or subjective quality score |
+
+Do not claim that no competing tool detects a given pattern. Build and test a small capability matrix with concrete C++ examples. The project direction is a specialized independent C++ linter using our existing Pathologist know-how; use other tools as baselines and sources of useful checks. Measure sloplint on the same examples and record its rule settings. Do not spend M0 on implementing another multi-language framework or on a fork decision unrelated to our existing frontend.
+
+## Initial local smoke run
+
+Run `sh tests/comparison/run.sh` from the repository root. The [script](../../tests/comparison/run.sh) pins the enabled check groups and C++17 mode. The [fixture](../../tests/comparison/local.cpp) contains three pairs. The following observations apply only to this invocation.
+
+| Case | clang-tidy 18.1.3 | Cppcheck 2.13.0 | Planned slopjeger expectation |
+| --- | --- | --- | --- |
+| Identical branches / distinct returns | `bugprone-branch-clone` / silent | Both silent | `bug.branch-clone` / silent |
+| Chained comparison / explicit conjunction | `bugprone-chained-comparison` / silent | Both silent | `bug.chained-comparison` advisory / silent |
+| TODO and unconditional true / plain constant | Both silent | Both silent | `slop.placeholder-success` review of marked body / silent |
+
+clang-tidy ran only the two named checks. Cppcheck ran warning, style and performance groups. Silence here establishes no general limitation. slopjeger has no executable rule results yet. The smoke sample cannot establish precision, speed or superiority.
+
+## Comparison protocol
+
+- M0–M1. Pin tool versions, commit, OS, flags, working directory and file manifest. Capture stdout, stderr and exit status. Add sloplint as the direct agent-workflow comparator. Run stock profiles and separately labeled custom ast-grep patterns. Mark unavailable tools unrun.
+- M2. Supply equivalent component rules when expressible. Compare direct vs indirect dependencies, conditional cycles, legitimate adapters and near-clones. Include an architecture-specific baseline using a small independent reference traversal on hand-labeled graphs.
+- M3. Replay base/current pairs for weakened tests, moved clones, a header-only regression and a new waiver. Record native diff support separately from results obtained by subtracting full scans. Use Korsai and Desloppify only on supported inputs and modes. Keep subjective review separate.
+- M4. Freeze configurations before evaluating held-out repositories. Run source-only and configured builds separately. Attribute setup and compilation time explicitly. Record accepted inputs, comparison denominators, wall time and peak memory alongside [field precision](benchmarks.md).
+
+One row per tool, configuration and case should contain expected issue, actual rule ID, primary span, witness, disposition, unsupported reason and reviewer. Match by defect and site. Distinguish clean negatives, missed positives, unsupported inputs and tool failures. Blind-review disagreements where practicable.

@@ -1,0 +1,91 @@
+# Error checks and convention drift
+
+[Documentation](../README.md)
+
+## Required local rule contracts and examples
+
+**errors.lossy-conversion (M1b):** on a recognized expected failure path, returns empty optional or generic status without preserving the typed payload in the return contract.
+
+```cpp
+std::expected<Config, LoadError> parseConfig(Path const&);
+
+std::optional<Config> loadConfig(Path const& path) {
+    auto result = parseConfig(path);
+    if (!result)
+        return std::nullopt;  // Review: failure converted into absence.
+    return std::move(*result);
+}
+```
+
+Report the observable loss in the outward contract, not a proven bug. A documented absence-only adapter is legitimate. Do not prescribe an ABI/signature change. If the actual API needs absence and error, recommend considering a carrier such as expected<optional<T>, E>, given project C++ standard/support.
+
+**errors.failure-as-success (M1c):** in a failure branch of a recognized contract, return success with no visible recovery. This includes catch/log/return-success as a single rule with reason subtype, avoiding duplicate warnings.
+
+```cpp
+std::expected<void, StoreError> persist(Config const& c) {
+    try {
+        writeFile(c);
+    } catch (const StoreException& e) {
+        log(e.what());
+        return {};  // Success for std::expected<void, StoreError>.
+    }
+    return {};
+}
+```
+
+Report catch and success evidence. If code attempts recovery or status semantics cannot be established, abstain or emit review-only finding. No invented replacement error value. An explicit successful fallback is not automatically swallowed error.
+
+**errors.mixed-domain-channels (M1c):** an explicit domain failure throw in an API returning expected/status.
+
+```cpp
+std::expected<Config, LoadError> read(Path const& p) {
+    if (!isSupported(p))
+        throw InvalidConfig{};
+    if (!exists(p))
+        return std::unexpected(LoadError::Missing);
+    return Config{};
+}
+```
+
+Report a direct visible throw alongside an explicit returned error for review only when the thrown type is modeled as a domain failure or supported evidence links it to a comparable domain failure. Otherwise describe the explicit channel without claiming a policy inconsistency. A configured no-domain-exception policy may promote only violations within its established scope. Exclude or downgrade unknown local handler compatibility, infrastructure exceptions, lambdas and explicit exception-enabled boundary contracts. Do not implement transitive escape analysis to force this check.
+
+**errors.ignored-result (M1c):** explicit [[nodiscard]] or modeled fallible result discarded/overwritten in a supported local use. Do not infer fallibility solely from name or status int. Explicit documented discards are eligible suppression. Do not ban valid calls whose effects alone matter.
+
+**errors.ambiguous-absence (M2 candidate):** an optional-returning API maps both an established not-found case and an established failure to nullopt. Show both paths; no warning from optional alone.
+
+**errors.error-source-erasure (M2 candidate):** a typed error or exception is translated into a generic error without forwarding its code/cause in supported expressions. Document deliberate translation/redaction and avoid flagging unrelated text processing.
+
+**Required valid examples (must remain quiet under the intended rules):**
+- `std::expected<std::optional<User>, Error> findUser(UserId);`
+- An optional getter for an absent cache entry beside expected-returning mutating methods.
+- `bool contains(Key) const` beside a status-returning operation.
+- A constructor that throws, noexcept destructor, documented throwing/error-code overload pair.
+- A C API adapter that catches C++ exceptions and maps known typed error results to error codes.
+- Two independent components with different consistent contracts.
+- An explicit migration temporarily allowing both old and new carriers.
+- Aliases, templates and unresolved overloads where sufficient semantic evidence is missing.
+
+## Component-level policy and inference
+
+Two modes use the same observations:
+
+**Declared policy:** project owner configures allowed domain carriers for a component, legitimate absence, allowed adapters and exception policy. It is authoritative; a supported definite violation can eventually gate CI. Do not infer that all functions in a component are domain-failure operations. A bool status must be recognized as such before applying carrier policy.
+
+**Observed convention:** derive candidates from repository evidence; report advisory only. Suggested algorithm:
+
+1. Explicit path grouping wins, with optional scope restrictions for namespaces/classes. Without config, start with class scope or directory + namespace and avoid broad directory-wide guesses. Use resolved declaration/definition identity and dependency evidence to validate component boundaries; do not treat graph proximity alone as operation equivalence.
+2. Form comparable groups of concrete operations. Use configured operation family or a tightly scoped class/module group with positive contract evidence. Constructors, destructors, predicates, ordinary accessors/absence utilities, test code, public paired overloads and adapters do not vote. Inference must be conservative if role cannot be proven.
+3. Deduplicate logical API identities, count observed domain carriers, report multi-carrier and unknown separately. Count a declaration and definition once, not every include or declaration repetition.
+4. Measure support and coverage, not just dominance: e.g. six known peer operations and dominant share at least 80% among confidently classified peers, plus at least 60% known among candidate peers. Provisional thresholds, configurable and subject to labeled corpus. Unknown observations do not vote; low coverage or heterogeneous cohorts must abstain or produce summary only.
+5. For an outlier, show scope, counts, representative peer source locations, relevant model and possible exceptions. Do not claim certainty about project intent or compare unrelated parts of the repository.
+6. Optional `conventions` command generates a reviewable proposal; it never silently updates CI policy. A human may adopt explicit policy or exclude valid families. No centralized training telemetry required.
+
+**Example diagnosis:** "Storage component: 8 of 9 confidently classified peer operations return expected. Newly added updateRecord returns a modeled bool status and an error string. Consider matching existing interfaces or documenting this as an adapter." Include actual peer locations and report unknown coverage. This is advisory until explicitly enforced.
+
+## History-aware convention drift
+
+For `errors.strategy-drift` (M3), derive the convention from the selected **base revision** or declared policy, not a sample contaminated with the new patch. Match old/new logical function identities conservatively; if ambiguous, report uncertainty rather than assuming a change.
+
+Flag additions or changed interfaces deviating from the previous comparable cohort; distinguish a broad migration from a one-off addition. Suppress inferred drift if the evidence is insufficient, the new file is an explicit adapter, or the base describes genuinely different operations. Model migrations as a deliberate policy change, not an automatic error. Deduplicate against component inconsistency and attach local error mapping evidence when supported.
+
+This mechanism can later be reused for other *specific* conventions: synchronization primitive or mutex ownership model, logging abstraction, ownership conventions, project-specific result wrappers. Do not implement general statistical style inference for all code at once; each family needs its own role and exception model.

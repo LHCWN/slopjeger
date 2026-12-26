@@ -1,0 +1,59 @@
+# Diagnostics and enforcement
+
+[Documentation](README.md)
+
+Diagnostics must be useful both to a human and to an agent. One actionable issue should not be repeated by multiple rules. Prefer primary issue plus related evidence over N similar warnings.
+
+```json
+{
+  "rule_id": "errors.lossy-conversion",
+  "rule_version": 1,
+  "severity": "warning",
+  "confidence": "high",
+  "blocking": false,
+  "path": "src/storage/load.cpp",
+  "range": {"start_byte": 1204, "end_byte": 1224},
+  "message": "A known error result is converted to an empty optional.",
+  "evidence": [
+    "parseConfig returns std::expected<Config, Error>",
+    "the branch is guarded by !parsed",
+    "the branch returns std::nullopt without propagating a typed error"
+  ],
+  "related_locations": [
+    {"path": "include/storage/parser.hpp", "start_byte": 83, "end_byte": 141}
+  ],
+  "suggestion": "Check the component's error contract; preserve the error unless absence is the intended boundary contract.",
+  "legitimate_if": "The caller intentionally treats all parse failures as unavailable data.",
+  "fingerprint": "example-fingerprint-v1"
+}
+```
+
+This is a schema example, not an actual finding. Confidence describes the strength of the observed fact, **not** the probability of a defect or AI authorship. Severity is impact; blocking eligibility is independent. A certain architectural observation may be a valid design. For source uncertainty, prefer abstention or explicit low-confidence advisory rather than escalating.
+
+Output should include rule version/schema version, canonical path, byte and display positions, coverage, skipped reasons and active configuration. JSON/agent output is stdout-only, human progress/error details stderr. SARIF should declare and test column encoding and stable IDs. Deterministic output must not include unstable timing unless placed in explicitly optional metrics.
+
+## Report and policy contract
+
+- Use a versioned JSON envelope with `schema_version`, `tool_version`, `mode`, `config_digest`, `coverage`, `findings`, `suppressions`, `errors` and `summary`. Keep `rule_version` on each finding. Ship a schema and golden files for success, advisory, blocking and failure. An operational error after format selection produces a structured error and marks the report incomplete.
+- Paths are root-relative with forward slashes. Preserve case and reject ambiguous collisions. Use zero-based half-open byte intervals in original bytes. Text and JSON display positions use one-based lines and Unicode scalar columns, tabs count once, CRLF counts as one newline. Report invalid UTF-8 as skipped with a reason and reversible escaped path where necessary. Convert SARIF columns explicitly and round-trip a non-BMP example.
+- Record per-side counts for eligible, fully analyzed, partially analyzed and skipped files. The last three sum to eligible. Report excluded inputs separately. Track skipped bytes and reasons, unresolved candidate counts and stage limits. Distinguish ordinary unsupported constructs from missing required inputs. `--strict-coverage` fails on partial or skipped eligible files. Report empty scope explicitly.
+- Resolve the project root from an explicit `--root` or the working directory. Load only its `.slopjeger.toml`. Resolve config paths relative to that root. Positional paths restrict primary findings. Include dependencies inside the root as context and label project coverage when selection is partial.
+- Apply built-in defaults, selected profile, per-rule settings, then CLI overrides. `--only` replaces the enabled set and preserves rule safety restrictions. Reject unknown IDs and unsupported combinations before scanning. The [configuration example](configuration.md) illustrates the full pilot schema for the planned rule set.
+- A suppression must be a standalone source comment with one registered ID and a nonblank reason. Match only primary spans starting on the immediately following physical line in the same file. Record all matches. Report stale directives as advisory and malformed ones as configuration errors. Strings and inactive directives cannot waive active findings.
+
+## Profiles and exit semantics
+
+- `minimal`: high-precision established or clearly contradictory patterns.
+- `slop`: proposed default; minimal plus validated anti-slop checks and nonblocking relevant reviews.
+- `strict`: opt-in experimental structural/architecture observations.
+- Explicit policy determines project-specific enforcement. A newly implemented rule stays nonblocking/experimental until its accuracy is demonstrated.
+
+Apply the following precedence once after aggregation. Severity order is info, warning, error.
+
+| Exit | Condition |
+| --- | --- |
+| 2 | Invalid request, failed required operation, unavailable revision, incomplete mandatory comparison or strict coverage failure, even if findings exist |
+| 1 | At least one unsuppressed, in-scope, gate-eligible finding at or above `fail_on` after comparison and baseline filtering |
+| 0 | All other completed runs, including advisory-only results and ordinary recoverable limitations |
+
+Eligibility requires validated rule support, sufficient evidence and a profile or explicit policy permitting enforcement. An override cannot promote uncertain or inferred evidence. Default to advisory until [precision and performance](validation/benchmarks.md) passes. The `strict` profile selects rules independently of `--strict-coverage`.

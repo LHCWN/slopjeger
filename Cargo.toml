@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/slopjeger-core"]
+resolver = "2"

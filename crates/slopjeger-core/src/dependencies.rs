@@ -1,0 +1,183 @@
+// Adapted from Pathologist, copyright (c) 2024 trace contributors.
+// See LICENSE-Pathologist and THIRD_PARTY.md.
+//! Literal C++ include dependencies for one in-memory snapshot and search order.
+//! Resolution describes a path match, not proof of preprocessor execution.
+use crate::frontend::parse_cpp;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::Range;
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Target {
+    Resolved(PathBuf),
+    Missing,
+    Conditional,
+    Unsupported,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Include {
+    pub spelling: Range<usize>,
+    pub target: Target,
+}
+
+#[derive(Debug, Default)]
+pub struct IncludeGraph {
+    edges: BTreeMap<PathBuf, Vec<Include>>,
+    reverse: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    incomplete: BTreeSet<PathBuf>,
+}
+
+type Snapshot<'a> = BTreeMap<PathBuf, &'a [u8]>;
+
+fn normalize(path: &Path) -> Option<PathBuf> {
+    let mut result = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::Normal(name) => result.push(name),
+            Component::CurDir => (),
+            Component::ParentDir if result.pop() => (),
+            _ => return None,
+        }
+    }
+    Some(result)
+}
+
+fn resolve_include(from: &Path, literal: &str, roots: &[PathBuf], files: &Snapshot<'_>) -> Target {
+    let (local_first, name) = match literal.as_bytes() {
+        [b'"', .., b'"'] => (from.parent(), &literal[1..literal.len() - 1]),
+        [b'<', .., b'>'] => (None, &literal[1..literal.len() - 1]),
+        _ => return Target::Unsupported,
+    };
+    if name.is_empty() || name.contains(['\\', ':', '\0']) || Path::new(name).is_absolute() {
+        return Target::Unsupported;
+    }
+    for dir in local_first
+        .into_iter()
+        .chain(roots.iter().map(PathBuf::as_path))
+    {
+        let Some(candidate) = normalize(&dir.join(name)) else {
+            return Target::Unsupported;
+        };
+        if files.contains_key(&candidate) {
+            return Target::Resolved(candidate);
+        }
+    }
+    Target::Missing
+}
+
+impl IncludeGraph {
+    /// Inputs use normalized project-relative paths. No host files are probed.
+    pub fn build(files: &Snapshot<'_>, roots: &[PathBuf]) -> Self {
+        let mut graph = Self::default();
+        for (path, source) in files {
+            let includes = graph.edges.entry(path.clone()).or_default();
+            let Some(tree) = parse_cpp(source) else {
+                graph.incomplete.insert(path.clone());
+                continue;
+            };
+            let root = tree.root_node();
+            if root.has_error() {
+                graph.incomplete.insert(path.clone());
+            }
+            let mut cursor = root.walk();
+            'walk: loop {
+                let node = cursor.node();
+                if node.kind() == "preproc_include" {
+                    let arg = node.child_by_field_name("path");
+                    let target = match arg {
+                        _ if node.has_error() => Target::Unsupported,
+                        _ if node.parent().is_some_and(|parent| {
+                            matches!(
+                                parent.kind(),
+                                "preproc_if"
+                                    | "preproc_ifdef"
+                                    | "preproc_else"
+                                    | "preproc_elif"
+                                    | "preproc_elifdef"
+                            )
+                        }) =>
+                        {
+                            Target::Conditional
+                        }
+                        _ if node.parent() != Some(root) => Target::Unsupported,
+                        Some(n) if matches!(n.kind(), "string_literal" | "system_lib_string") => {
+                            n.utf8_text(source).map_or(Target::Unsupported, |text| {
+                                resolve_include(path, text, roots, files)
+                            })
+                        }
+                        _ => Target::Unsupported,
+                    };
+                    if let Target::Resolved(to) = &target {
+                        graph
+                            .reverse
+                            .entry(to.clone())
+                            .or_default()
+                            .insert(path.clone());
+                    } else {
+                        graph.incomplete.insert(path.clone());
+                    }
+                    includes.push(Include {
+                        spelling: arg.unwrap_or(node).byte_range(),
+                        target,
+                    });
+                }
+                if cursor.goto_first_child() {
+                    continue;
+                }
+                while !cursor.goto_next_sibling() {
+                    if !cursor.goto_parent() {
+                        break 'walk;
+                    }
+                }
+            }
+        }
+        graph
+    }
+
+    pub fn includes(&self, path: &Path) -> Option<&[Include]> {
+        self.edges.get(path).map(Vec::as_slice)
+    }
+
+    pub fn incomplete_files(&self) -> &BTreeSet<PathBuf> {
+        &self.incomplete
+    }
+
+    /// Transitive dependencies, including the starting file if present.
+    pub fn reachable_paths<'a>(&'a self, start: &'a Path) -> BTreeSet<&'a Path> {
+        self.walk(start, false)
+    }
+
+    /// Transitive includers, including the header itself if present.
+    pub fn affected_paths<'a>(&'a self, start: &'a Path) -> BTreeSet<&'a Path> {
+        self.walk(start, true)
+    }
+
+    fn walk<'a>(&'a self, start: &'a Path, reverse: bool) -> BTreeSet<&'a Path> {
+        let mut seen = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        if self.edges.contains_key(start) {
+            seen.insert(start);
+            queue.push_back(start);
+        }
+        while let Some(node) = queue.pop_front() {
+            let mut visit = |neighbor: &'a Path| {
+                if seen.insert(neighbor) {
+                    queue.push_back(neighbor);
+                }
+            };
+            if reverse {
+                for from in self.reverse.get(node).into_iter().flatten() {
+                    visit(from);
+                }
+            } else {
+                for include in &self.edges[node] {
+                    if let Target::Resolved(to) = &include.target {
+                        visit(to);
+                    }
+                }
+            }
+        }
+        seen
+    }
+}

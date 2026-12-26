@@ -1,0 +1,9 @@
+[package]
+name = "slopjeger-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tree-sitter = "=0.25.10"
+tree-sitter-cpp = "=0.23.4"
