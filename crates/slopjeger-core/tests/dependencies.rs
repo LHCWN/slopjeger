@@ -89,3 +89,50 @@ fn opposite_branches_cannot_establish_a_cycle() {
         assert_eq!(g.affected_paths(header), [header].into());
     }
 }
+
+#[test]
+fn final_include_without_newline_preserves_edges_and_offsets() {
+    let code = "// π\r\n#include \"x.h\"";
+    let g = graph(&[("m.cpp", code), ("x.h", "")]);
+    let from = Path::new("m.cpp");
+    let to = Path::new("x.h");
+    assert!(g.incomplete_files().is_empty());
+    let edge = &g.includes(from).unwrap()[0];
+    assert_eq!(&code[edge.spelling.clone()], "\"x.h\"");
+    assert_eq!(edge.spelling.end, code.len());
+    assert!(g.reachable_paths(from).contains(to));
+    assert!(g.affected_paths(to).contains(from));
+
+    let malformed = graph(&[("m.cpp", "#include \"x.h"), ("x.h", "")]);
+    assert!(malformed.incomplete_files().contains(from));
+    assert!(!malformed.reachable_paths(from).contains(to));
+}
+
+#[test]
+fn unsupported_include_directives_leave_coverage_incomplete() {
+    let from = Path::new("m.cpp");
+    for code in [
+        "#include_next <x.h>\n",
+        "#inc\\\nlude <x.h>\n",
+        "# inc\\\r\nlude \"x.h\"\n",
+    ] {
+        let g = graph(&[("m.cpp", code), ("inc/x.h", "")]);
+        assert!(g.incomplete_files().contains(from), "{code:?}");
+        assert_eq!(g.reachable_paths(from), [from].into());
+    }
+    let clean = graph(&[("m.cpp", "#pragma once\n// #include_next <x.h>\n")]);
+    assert!(clean.incomplete_files().is_empty());
+}
+
+#[test]
+fn directory_only_spellings_never_resolve_to_files() {
+    let code = "#include \"x.h/\"\n#include \"x.h/.\"\n#include <x.h/dir/..>\n";
+    let g = graph(&[("m.cpp", code), ("x.h", ""), ("inc/x.h", "")]);
+    let from = Path::new("m.cpp");
+    assert!(g.incomplete_files().contains(from));
+    let edges = g.includes(from).unwrap();
+    assert_eq!(edges.len(), 3);
+    assert!(edges.iter().all(|edge| edge.target == Target::Unsupported));
+    assert_eq!(g.reachable_paths(from), [from].into());
+    assert!(!g.affected_paths(Path::new("x.h")).contains(from));
+}

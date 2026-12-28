@@ -49,7 +49,12 @@ fn resolve_include(from: &Path, literal: &str, roots: &[PathBuf], files: &Snapsh
         [b'<', .., b'>'] => (None, &literal[1..literal.len() - 1]),
         _ => return Target::Unsupported,
     };
-    if name.is_empty() || name.contains(['\\', ':', '\0']) || Path::new(name).is_absolute() {
+    // Path components discard trailing separators and dots, but these
+    // spellings require a directory even when the normalized path is a file.
+    if matches!(name.rsplit('/').next(), Some("" | "." | ".."))
+        || name.contains(['\\', ':', '\0'])
+        || Path::new(name).is_absolute()
+    {
         return Target::Unsupported;
     }
     for dir in local_first
@@ -66,13 +71,36 @@ fn resolve_include(from: &Path, literal: &str, roots: &[PathBuf], files: &Snapsh
     Target::Missing
 }
 
+// Tree-sitter splits a spliced keyword between the directive and argument.
+// Inspect the whole preproc_call, without interpreting comments or strings as directives.
+fn unsupported_include(bytes: &[u8]) -> bool {
+    let logical = String::from_utf8_lossy(bytes)
+        .replace("\\\r\n", "")
+        .replace("\\\n", "");
+    let keyword = logical
+        .trim_start_matches('#')
+        .trim_start()
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next();
+    matches!(keyword, Some("include" | "include_next" | "import"))
+}
+
 impl IncludeGraph {
     /// Inputs use normalized project-relative paths. No host files are probed.
     pub fn build(files: &Snapshot<'_>, roots: &[PathBuf]) -> Self {
         let mut graph = Self::default();
         for (path, source) in files {
             let includes = graph.edges.entry(path.clone()).or_default();
-            let Some(tree) = parse_cpp(source) else {
+            // Terminate the last preprocessing line without shifting any source
+            // bytes. Keep normal error handling for malformed include arguments.
+            let terminated;
+            let input = if source.is_empty() || source.ends_with(b"\n") {
+                *source
+            } else {
+                terminated = [*source, b"\n"].concat();
+                &terminated
+            };
+            let Some(tree) = parse_cpp(input) else {
                 graph.incomplete.insert(path.clone());
                 continue;
             };
@@ -83,6 +111,9 @@ impl IncludeGraph {
             let mut cursor = root.walk();
             'walk: loop {
                 let node = cursor.node();
+                if node.kind() == "preproc_call" && unsupported_include(&input[node.byte_range()]) {
+                    graph.incomplete.insert(path.clone());
+                }
                 if node.kind() == "preproc_include" {
                     let arg = node.child_by_field_name("path");
                     let target = match arg {
@@ -102,7 +133,7 @@ impl IncludeGraph {
                         }
                         _ if node.parent() != Some(root) => Target::Unsupported,
                         Some(n) if matches!(n.kind(), "string_literal" | "system_lib_string") => {
-                            n.utf8_text(source).map_or(Target::Unsupported, |text| {
+                            n.utf8_text(input).map_or(Target::Unsupported, |text| {
                                 resolve_include(path, text, roots, files)
                             })
                         }
@@ -117,10 +148,9 @@ impl IncludeGraph {
                     } else {
                         graph.incomplete.insert(path.clone());
                     }
-                    includes.push(Include {
-                        spelling: arg.unwrap_or(node).byte_range(),
-                        target,
-                    });
+                    let mut spelling = arg.unwrap_or(node).byte_range();
+                    spelling.end = spelling.end.min(source.len());
+                    includes.push(Include { spelling, target });
                 }
                 if cursor.goto_first_child() {
                     continue;
