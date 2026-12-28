@@ -30,6 +30,7 @@ Start with the [product scope](product.md). The [foundation plan](plans/foundati
 ## Verifying results
 
 - [Test requirements](validation/testing.md) and [future regression matrix](validation/regressions.md)
+- [M0 calibration](validation/calibration.md) and [DeepSeek review setup](review.md)
 - [Competitor comparison](validation/comparison.md)
 - [Precision and performance](validation/benchmarks.md)
 - [Pilot and agent workflow](validation/pilot.md)

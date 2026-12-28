@@ -1,0 +1,27 @@
+# Only tracked blobs at the pinned revisions are eligible.
+[development]
+repository = "https://github.com/llvm/llvm-project"
+revision = "b128d2deb10d56f811e1650186c03807c06ca517"
+license = "Apache-2.0 WITH LLVM-exception"
+component = "LLVM Support"
+root = "llvm/lib/Support"
+suffix = ".cpp"
+files = 174
+max_file_bytes = 4000000
+
+[holdout.fmt]
+repository = "https://github.com/fmtlib/fmt"
+revision = "123913715afeb8a437e6388b4473fcc4753e1c9a"
+license = "MIT"
+component = "fmt public API"
+root = "include/fmt"
+suffix = ".h"
+
+[holdout.spdlog]
+repository = "https://github.com/gabime/spdlog"
+revision = "6fa36017cfd5731d617e1a934f0e5ea9c4445b13"
+license = "MIT"
+component = "spdlog public API"
+root = "include/spdlog"
+suffix = ".h"
+exclude = "include/spdlog/fmt/bundled/"

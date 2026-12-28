@@ -22,11 +22,6 @@ Primary references:
 - ast-grep: https://ast-grep.github.io/
 - Git diff: https://git-scm.com/docs/git-diff ; SARIF: https://github.com/oasis-tcs/sarif-spec
 
-Decisions to validate with the owner at M0:
-1. Remaining Pathologist functions required by the fixtures and the Linux/Windows release matrix. Confirm the no-specialized-IR/no-solver dependency boundary.
-2. Actual target C++ codebase conventions and custom error/result models; supported default test framework.
-3. Ten P0 local rules, grammar limitations, criteria for advisory vs gate.
-4. Corpus and reference hardware; agree realistic throughput after measurement.
-5. Confirm dependency edge kinds, component projection, model schema and cost budget before M2; exact diff semantics and conservative dependency invalidation before M3.
+See [M0 calibration](validation/calibration.md) for initial platform, policy and corpus choices. Revisit real project error models and grammar coverage in M1b, component projection in M2 and conservative invalidation in M3.
 
-**Next implementation step.** Complete the pinned parser probe, fixture expectations and dependency audit from 0.1–0.2. Then deliver the raw CLI and semantic probe on their respective tracks. Do not implement a new specialized IR or general-purpose analyzer. The initial goal is fast, explainable C++ diagnostics on real projects without compilation commands, using selected existing frontend, dependency and model assets.
+**Next implementation step.** Deliver the [M1a foundation](plans/foundation.md) and the first end-to-end branch clone diagnostic.

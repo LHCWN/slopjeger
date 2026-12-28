@@ -15,3 +15,5 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```
 
 Start with the [documentation index](docs/README.md), [milestones](docs/plans/roadmap.md) or [comparison results](docs/validation/comparison.md). See [third-party source and licensing](crates/slopjeger-core/THIRD_PARTY.md).
+
+[Calibration results](docs/validation/calibration.md) · [DeepSeek PR review setup](docs/review.md)

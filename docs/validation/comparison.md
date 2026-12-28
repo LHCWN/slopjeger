@@ -29,9 +29,15 @@ Run `sh tests/comparison/run.sh` from the repository root. The [script](../../te
 
 clang-tidy ran only the two named checks. Cppcheck ran warning, style and performance groups. Silence here establishes no general limitation. slopjeger has no executable rule results yet. The smoke sample cannot establish precision, speed or superiority.
 
+## sloplint control
+
+With [sloplint 0.3.0](https://github.com/gosuda/sloplint/releases/tag/v0.3.0) on PATH the same script copies only the fixture into an empty project, runs `sloplint init` and checks both profiles. The Linux x86-64 release archive SHA-256 was `c63341f3242cbc1ccade7a2972b6e5e078ce703215d3d5526c176de74fdd5605`.
+
+Both runs analyzed one file and skipped zero. Standard returned zero findings. Strict returned four informational findings. It flagged redundant else branches at lines 4 and 9 and consecutive primitive parameters at lines 12 and 13. Both observations applied equally to positive and control functions. Neither identified the specific branch equality or comparison defect. All tools were silent on the TODO example under the tested settings.
+
 ## Comparison protocol
 
-- M0–M1. Pin tool versions, commit, OS, flags, working directory and file manifest. Capture stdout, stderr and exit status. Add sloplint as the direct agent-workflow comparator. Run stock profiles and separately labeled custom ast-grep patterns. Mark unavailable tools unrun.
+- M0–M1. Pin tool versions, commit, OS, flags, working directory and file manifest. Capture stdout, stderr and exit status. Keep sloplint as the direct agent-workflow comparator. Run stock profiles and separately labeled custom ast-grep patterns. Mark unavailable tools unrun.
 - M2. Supply equivalent component rules when expressible. Compare direct vs indirect dependencies, conditional cycles, legitimate adapters and near-clones. Include an architecture-specific baseline using a small independent reference traversal on hand-labeled graphs.
 - M3. Replay base/current pairs for weakened tests, moved clones, a header-only regression and a new waiver. Record native diff support separately from results obtained by subtracting full scans. Use Korsai and Desloppify only on supported inputs and modes. Keep subjective review separate.
 - M4. Freeze configurations before evaluating held-out repositories. Run source-only and configured builds separately. Attribute setup and compilation time explicitly. Record accepted inputs, comparison denominators, wall time and peak memory alongside [field precision](benchmarks.md).

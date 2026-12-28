@@ -1,4 +1,4 @@
-name: Parser smoke
+name: Frontend smoke
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -15,14 +15,19 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo test --workspace --locked
-      - run: cargo build --example parser_probe --locked
-      - name: Run standalone probe outside the checkout
+      - run: cargo build --examples --locked
+      - name: Run standalone probes outside the checkout
         shell: pwsh
         run: |
-          $binary = if ($IsWindows) { "parser_probe.exe" } else { "parser_probe" }
           $folder = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "standalone")
-          Copy-Item "target/debug/examples/$binary" $folder.FullName
+          $extension = if ($IsWindows) { ".exe" } else { "" }
+          $names = @("parser_probe$extension", "semantic_probe$extension")
+          foreach ($name in $names) {
+            Copy-Item "target/debug/examples/$name" $folder.FullName
+          }
           Set-Location $folder.FullName
           $env:PATH = ""
-          & (Join-Path $folder.FullName $binary)
-          exit $LASTEXITCODE
+          foreach ($name in $names) {
+            & (Join-Path $folder.FullName $name)
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

@@ -18,6 +18,6 @@ The table gives dependency order. Estimate effort after M0 identifies the cost o
 
 ## What to do next
 
-1. Review [M0 evidence](../validation/M0.md). Finish the raw parser gate in [M0–M1](foundation.md) and run it on Windows. Build the branch-clone CLI immediately after that gate. The overload probe can proceed independently.
+1. Review [M0 evidence](../validation/M0.md). The raw and semantic probes passed on Linux and Windows. Start [M1a](foundation.md) with the CLI crate, source snapshots and the branch-clone fixture.
 2. Prioritize a real policy walkthrough in [M2–M4](project.md). Follow a public API into a private component, show the source edge, add an allowed adapter and verify that the finding disappears. Then close a cycle by changing only a header and compare against the base.
 3. Use the [experiments plan](experiments.md) to evaluate additional architecture and AI-slop checks without turning every idea into a release dependency. Run [regressions](../validation/regressions.md) and [comparisons](../validation/comparison.md) at each gate.
