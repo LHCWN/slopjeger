@@ -16,6 +16,8 @@
 
 ## M1a — first source-only CLI
 
+[Implementation and validation evidence](../validation/M1a.md)
+
 | Package | Work and artifacts | Pass condition |
 | --- | --- | --- |
 | 1a.1 Foundation | Add the CLI crate and update the lockfile, MSRV, CI and a fixture runner. Implement in-memory and filesystem snapshots, root selection, exclusions, budgets and source coordinates. | The same bytes from either provider produce identical spans. Exercise spaces, Unicode, CRLF, symlinks, invalid bytes, empty trees, ignored files and oversized inputs. Counts balance under [diagnostics and enforcement](../diagnostics.md). |

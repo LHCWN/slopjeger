@@ -1,4 +1,4 @@
-# Planned CLI workflows
+# CLI workflows
 
 [Documentation](README.md)
 
@@ -8,15 +8,23 @@ Deliver a Rust workspace containing a reusable C++ analysis library, a standalon
 
 Keep dependencies minimal; use stable Rust, compatible pinned Tree-sitter grammar and lockfile, and declare tested MSRV. Prefer reuse of audited, license-compatible existing code and independently implemented rule logic. If incorporating code or fixtures from third parties, verify licenses, preserve notices and attribution, and get approval for incompatible licensing. Do not embed private source, upload it, or use external models in the tool.
 
-## Main workflows
+## Available in the syntax preview
 
 ```sh
-# No Git, build or compile database required:
 slopjeger check .
 slopjeger check src/storage --format json
-slopjeger check . --only bug.branch-clone,errors.lossy-conversion
+slopjeger check . --only bug.branch-clone,bug.empty-catch
 slopjeger rules
-slopjeger explain errors.strategy-drift
+slopjeger explain tests.trivial-assertion
+```
+
+Use `--workers` to change parser parallelism. The JSON report uses the same ordering at every worker count. The [M1a evidence](validation/M1a.md) includes an outside-checkout reproduction.
+
+## Planned semantic and project workflows
+
+```sh
+# Semantic checks (M1b):
+slopjeger check . --only bug.branch-clone,errors.lossy-conversion
 
 # Introduced findings relative to an explicit Git base (M3):
 slopjeger check . --diff HEAD --format json

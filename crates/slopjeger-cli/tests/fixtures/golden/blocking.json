@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "mode": "check",
+  "config_digest": "33e5b8aa82d7891218fe277d5bc1a30a8e07877cf47f3e027794a169da68d481",
+  "active_config": {
+    "profile": "slop",
+    "fail_on": "warning",
+    "strict_coverage": false,
+    "max_file_bytes": 4000000,
+    "extensions": [
+      "c",
+      "cc",
+      "cpp",
+      "cxx",
+      "h",
+      "hh",
+      "hpp",
+      "hxx",
+      "inl",
+      "ipp",
+      "tpp"
+    ],
+    "cpp_standard": "unknown",
+    "exclude": [],
+    "gtest_paths": [],
+    "rules": {
+      "bug.branch-clone": {
+        "blocking": false
+      },
+      "bug.chained-comparison": {
+        "blocking": false
+      },
+      "bug.empty-catch": {
+        "blocking": false
+      },
+      "simplify.redundant-return": {
+        "blocking": false
+      },
+      "tests.trivial-assertion": {
+        "blocking": false
+      }
+    }
+  },
+  "coverage": {
+    "complete": true,
+    "scope": "project",
+    "empty_scope": false,
+    "eligible_files": 1,
+    "analyzed_files": 1,
+    "partial_files": 0,
+    "skipped_files": 0,
+    "eligible_bytes": 1,
+    "analyzed_bytes": 1,
+    "partial_bytes": 0,
+    "skipped_bytes": 0,
+    "excluded_files_or_directories": 0,
+    "excluded": [],
+    "issues": [],
+    "stages": {
+      "raw_parse": 1,
+      "preprocessing": 0,
+      "project_index": 0,
+      "git": 0
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "internal.fixture",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": true,
+      "path": "fixture.cpp",
+      "range": {
+        "start_byte": 0,
+        "end_byte": 1,
+        "start": {
+          "line": 1,
+          "column": 1
+        },
+        "end": {
+          "line": 1,
+          "column": 2
+        }
+      },
+      "message": "synthetic finding",
+      "evidence": [
+        "explicit synthetic evidence"
+      ],
+      "related_locations": [],
+      "suggestion": "resolve the synthetic finding",
+      "legitimate_if": "used in a test",
+      "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ],
+  "suppressions": [],
+  "errors": [],
+  "summary": {
+    "findings": 1,
+    "blocking_findings": 1,
+    "suppressed_findings": 0,
+    "stale_suppressions": 0,
+    "skip_reasons": {},
+    "exit_code": 1
+  }
+}

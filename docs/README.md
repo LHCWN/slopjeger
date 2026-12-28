@@ -1,14 +1,14 @@
 # slopjeger documentation
 
-[Repository](../README.md) · [Current evidence](validation/M0.md) · [Roadmap](plans/roadmap.md)
+[Repository](../README.md) · [Current evidence](validation/M1a.md) · [Roadmap](plans/roadmap.md)
 
 Start with the [product scope](product.md). The [foundation plan](plans/foundation.md) and [project plan](plans/project.md) define the 18 pilot checks. The larger catalogs contain proposals. Only the evidence reports describe delivered functionality.
 
-## Using the planned linter
+## Using the linter
 
 - [Commands and deliverables](workflows.md)
 - [Configuration and suppressions](configuration.md)
-- [Reporting, coverage and exit codes](diagnostics.md)
+- [Reporting, coverage and exit codes](diagnostics.md) and [JSON schema](schemas/check-report-v1.schema.json)
 
 ## Building the engine
 
@@ -21,6 +21,7 @@ Start with the [product scope](product.md). The [foundation plan](plans/foundati
 
 ## Choosing checks
 
+- [Syntax preview rules](rules/syntax-preview.md)
 - [C++ and structural catalog](rules/catalog.md) and [graph checks](rules/graph-checks.md)
 - [Error channels](rules/contracts.md) and [worked diagnostics](rules/error-checks.md)
 - [Clone matching and false completeness](rules/clones.md)

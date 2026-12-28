@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "mode": "check",
+  "config_digest": "b6faea7ec0b468dc60e8d1ac65efe02189bc9639916349d3598ede746b45ee32",
+  "active_config": {
+    "profile": "slop",
+    "fail_on": "warning",
+    "strict_coverage": false,
+    "max_file_bytes": 4000000,
+    "extensions": [
+      "c",
+      "cc",
+      "cpp",
+      "cxx",
+      "h",
+      "hh",
+      "hpp",
+      "hxx",
+      "inl",
+      "ipp",
+      "tpp"
+    ],
+    "cpp_standard": "unknown",
+    "exclude": [],
+    "gtest_paths": [],
+    "rules": {
+      "bug.branch-clone": {
+        "blocking": false
+      }
+    }
+  },
+  "coverage": {
+    "complete": true,
+    "scope": "project",
+    "empty_scope": false,
+    "eligible_files": 1,
+    "analyzed_files": 1,
+    "partial_files": 0,
+    "skipped_files": 0,
+    "eligible_bytes": 100,
+    "analyzed_bytes": 100,
+    "partial_bytes": 0,
+    "skipped_bytes": 0,
+    "excluded_files_or_directories": 0,
+    "excluded": [],
+    "issues": [],
+    "stages": {
+      "raw_parse": 1,
+      "preprocessing": 0,
+      "project_index": 0,
+      "git": 0
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "bug.branch-clone",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "main.cpp",
+      "range": {
+        "start_byte": 30,
+        "end_byte": 97,
+        "start": {
+          "line": 2,
+          "column": 5
+        },
+        "end": {
+          "line": 6,
+          "column": 6
+        }
+      },
+      "message": "The explicit if and else bodies have identical syntax.",
+      "evidence": [
+        "Both branch bodies have the same syntax and token spelling."
+      ],
+      "related_locations": [
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 41,
+            "end_byte": 66,
+            "start": {
+              "line": 2,
+              "column": 16
+            },
+            "end": {
+              "line": 4,
+              "column": 6
+            }
+          }
+        },
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 72,
+            "end_byte": 97,
+            "start": {
+              "line": 4,
+              "column": 12
+            },
+            "end": {
+              "line": 6,
+              "column": 6
+            }
+          }
+        }
+      ],
+      "suggestion": "Check whether each branch performs the intended work. Preserve any effects of evaluating the condition.",
+      "legitimate_if": "The two cases are intentionally spelled out separately.",
+      "fingerprint": "3a8093db6203feba3bcb4f686b7551476701b743f571f8d1abd8aab13dfd1aa1"
+    }
+  ],
+  "suppressions": [],
+  "errors": [],
+  "summary": {
+    "findings": 1,
+    "blocking_findings": 0,
+    "suppressed_findings": 0,
+    "stale_suppressions": 0,
+    "skip_reasons": {},
+    "exit_code": 0
+  }
+}

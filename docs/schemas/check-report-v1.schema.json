@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "slopjeger check report version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "tool_version", "mode", "config_digest", "active_config", "coverage", "findings", "suppressions", "errors", "summary"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "tool_version": {"type": "string"},
+    "mode": {"const": "check"},
+    "config_digest": {"oneOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+    "active_config": {"oneOf": [{"$ref": "#/$defs/config"}, {"type": "null"}]},
+    "coverage": {"$ref": "#/$defs/coverage"},
+    "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+    "suppressions": {"type": "array", "items": {"$ref": "#/$defs/suppression"}},
+    "errors": {"type": "array", "items": {"$ref": "#/$defs/error"}},
+    "summary": {"$ref": "#/$defs/summary"}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "severity": {"enum": ["info", "warning", "error"]},
+    "strings": {"type": "array", "items": {"type": "string"}},
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "fail_on", "strict_coverage", "max_file_bytes", "extensions", "cpp_standard", "exclude", "gtest_paths", "rules"],
+      "properties": {
+        "profile": {"enum": ["minimal", "slop", "strict"]},
+        "fail_on": {"$ref": "#/$defs/severity"},
+        "strict_coverage": {"type": "boolean"},
+        "max_file_bytes": {"type": "integer", "minimum": 1, "maximum": 4294967294},
+        "extensions": {"$ref": "#/$defs/strings"},
+        "cpp_standard": {"type": "string"},
+        "exclude": {"$ref": "#/$defs/strings"},
+        "gtest_paths": {"$ref": "#/$defs/strings"},
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["blocking"],
+            "properties": {"blocking": {"type": "boolean"}}
+          }
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["complete", "scope", "empty_scope", "eligible_files", "analyzed_files", "partial_files", "skipped_files", "eligible_bytes", "analyzed_bytes", "partial_bytes", "skipped_bytes", "excluded_files_or_directories", "excluded", "issues", "stages"],
+      "properties": {
+        "complete": {"type": "boolean"},
+        "scope": {"enum": ["project", "selection"]},
+        "empty_scope": {"type": "boolean"},
+        "eligible_files": {"$ref": "#/$defs/count"},
+        "analyzed_files": {"$ref": "#/$defs/count"},
+        "partial_files": {"$ref": "#/$defs/count"},
+        "skipped_files": {"$ref": "#/$defs/count"},
+        "eligible_bytes": {"$ref": "#/$defs/count"},
+        "analyzed_bytes": {"$ref": "#/$defs/count"},
+        "partial_bytes": {"$ref": "#/$defs/count"},
+        "skipped_bytes": {"$ref": "#/$defs/count"},
+        "excluded_files_or_directories": {"$ref": "#/$defs/count"},
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "reason"],
+            "properties": {
+              "path": {"type": "string"},
+              "reason": {"enum": ["excluded_path", "symbolic_link", "non_regular_file"]}
+            }
+          }
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "reason", "bytes"],
+            "properties": {
+              "path": {"type": "string"},
+              "reason": {"enum": ["file_byte_limit", "invalid_utf8", "read_failed", "parser_unavailable", "parse_error", "conditional_source"]},
+              "bytes": {"$ref": "#/$defs/count"}
+            }
+          }
+        },
+        "stages": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["raw_parse", "preprocessing", "project_index", "git"],
+          "properties": {
+            "raw_parse": {"$ref": "#/$defs/count"},
+            "preprocessing": {"const": 0},
+            "project_index": {"const": 0},
+            "git": {"const": 0}
+          }
+        }
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["line", "column"],
+      "properties": {
+        "line": {"type": "integer", "minimum": 1},
+        "column": {"type": "integer", "minimum": 1}
+      }
+    },
+    "range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start_byte", "end_byte", "start", "end"],
+      "properties": {
+        "start_byte": {"$ref": "#/$defs/count"},
+        "end_byte": {"$ref": "#/$defs/count"},
+        "start": {"$ref": "#/$defs/position"},
+        "end": {"$ref": "#/$defs/position"}
+      }
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "range"],
+      "properties": {
+        "path": {"type": "string"},
+        "range": {"$ref": "#/$defs/range"}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule_id", "rule_version", "severity", "confidence", "blocking", "path", "range", "message", "evidence", "related_locations", "suggestion", "legitimate_if", "fingerprint"],
+      "properties": {
+        "rule_id": {"type": "string"},
+        "rule_version": {"type": "integer", "minimum": 1},
+        "severity": {"$ref": "#/$defs/severity"},
+        "confidence": {"enum": ["low", "medium", "high"]},
+        "blocking": {"type": "boolean"},
+        "path": {"type": "string"},
+        "range": {"$ref": "#/$defs/range"},
+        "message": {"type": "string"},
+        "evidence": {"$ref": "#/$defs/strings"},
+        "related_locations": {"type": "array", "items": {"$ref": "#/$defs/location"}},
+        "suggestion": {"type": "string"},
+        "legitimate_if": {"type": "string"},
+        "fingerprint": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "suppression": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule_id", "path", "range", "reason", "status", "matches"],
+      "properties": {
+        "rule_id": {"type": "string"},
+        "path": {"type": "string"},
+        "range": {"$ref": "#/$defs/range"},
+        "reason": {"type": "string", "minLength": 1},
+        "status": {"enum": ["matched", "stale", "disabled", "unverified"]},
+        "matches": {"type": "array", "items": {"$ref": "#/$defs/digest"}}
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "location"],
+      "properties": {
+        "code": {"type": "string"},
+        "message": {"type": "string"},
+        "location": {"oneOf": [{"$ref": "#/$defs/location"}, {"type": "null"}]}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findings", "blocking_findings", "suppressed_findings", "stale_suppressions", "skip_reasons", "exit_code"],
+      "properties": {
+        "findings": {"$ref": "#/$defs/count"},
+        "blocking_findings": {"$ref": "#/$defs/count"},
+        "suppressed_findings": {"$ref": "#/$defs/count"},
+        "stale_suppressions": {"$ref": "#/$defs/count"},
+        "skip_reasons": {"type": "object", "additionalProperties": {"$ref": "#/$defs/count"}},
+        "exit_code": {"enum": [0, 1, 2]}
+      }
+    }
+  }
+}

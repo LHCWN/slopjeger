@@ -1,0 +1,18 @@
+[package]
+name = "slopjeger-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "slopjeger"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "=4.6.6", default-features = false, features = ["std", "help", "usage", "error-context", "derive"] }
+serde_json = "=1.0.151"
+slopjeger-core = { path = "../slopjeger-core" }
+
+[dev-dependencies]
+tempfile = { version = "=3.27.0", default-features = false }

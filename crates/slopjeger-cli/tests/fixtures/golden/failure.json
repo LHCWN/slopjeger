@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "mode": "check",
+  "config_digest": null,
+  "active_config": null,
+  "coverage": {
+    "complete": false,
+    "scope": "project",
+    "empty_scope": false,
+    "eligible_files": 0,
+    "analyzed_files": 0,
+    "partial_files": 0,
+    "skipped_files": 0,
+    "eligible_bytes": 0,
+    "analyzed_bytes": 0,
+    "partial_bytes": 0,
+    "skipped_bytes": 0,
+    "excluded_files_or_directories": 0,
+    "excluded": [],
+    "issues": [],
+    "stages": {
+      "raw_parse": 0,
+      "preprocessing": 0,
+      "project_index": 0,
+      "git": 0
+    }
+  },
+  "findings": [],
+  "suppressions": [],
+  "errors": [
+    {
+      "code": "invalid_configuration",
+      "message": "unknown rule \"bug.typo\"",
+      "location": null
+    }
+  ],
+  "summary": {
+    "findings": 0,
+    "blocking_findings": 0,
+    "suppressed_findings": 0,
+    "stale_suppressions": 0,
+    "skip_reasons": {},
+    "exit_code": 2
+  }
+}

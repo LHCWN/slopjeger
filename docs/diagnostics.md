@@ -2,6 +2,8 @@
 
 [Documentation](README.md)
 
+The syntax preview emits the [version 1 check report](schemas/check-report-v1.schema.json) and uses byte-range fingerprints for the current scan. See [M1a evidence](validation/M1a.md) for example reports and measured coverage. Cross-revision identity and semantic diagnostics are planned.
+
 Diagnostics must be useful both to a human and to an agent. One actionable issue should not be repeated by multiple rules. Prefer primary issue plus related evidence over N similar warnings.
 
 ```json

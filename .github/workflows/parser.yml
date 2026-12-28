@@ -1,4 +1,4 @@
-name: Frontend smoke
+name: Source-only checks
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -9,14 +9,18 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        rust: [stable, '1.90.0']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: rustup toolchain install ${{ matrix.rust }} --profile minimal
+      - run: rustup override set ${{ matrix.rust }}
       - run: cargo test --workspace --locked
       - run: cargo build --examples --locked
-      - name: Run standalone probes outside the checkout
+      - run: cargo build --locked -p slopjeger-cli
+      - name: Run standalone CLI and probes outside the checkout
         shell: pwsh
         run: |
           $folder = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "standalone")
@@ -25,9 +29,33 @@ jobs:
           foreach ($name in $names) {
             Copy-Item "target/debug/examples/$name" $folder.FullName
           }
+          Copy-Item "target/debug/slopjeger$extension" $folder.FullName
+          Copy-Item "crates/slopjeger-cli/tests/fixtures/branch-clone/main.cpp" $folder.FullName
           Set-Location $folder.FullName
           $env:PATH = ""
+          $report = & (Join-Path $folder.FullName "slopjeger$extension") check . --only bug.branch-clone --format json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $parsed = $report | Out-String | ConvertFrom-Json
+          if ($parsed.summary.findings -ne 1 -or $parsed.findings[0].rule_id -ne "bug.branch-clone") {
+            throw "Expected one branch-clone finding"
+          }
           foreach ($name in $names) {
             & (Join-Path $folder.FullName $name)
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: rustup override set stable
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install jsonschema==4.23.0
+      - run: python tools/validate-report-schema.py

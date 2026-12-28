@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "mode": "check",
+  "config_digest": "b6faea7ec0b468dc60e8d1ac65efe02189bc9639916349d3598ede746b45ee32",
+  "active_config": {
+    "profile": "slop",
+    "fail_on": "warning",
+    "strict_coverage": false,
+    "max_file_bytes": 4000000,
+    "extensions": [
+      "c",
+      "cc",
+      "cpp",
+      "cxx",
+      "h",
+      "hh",
+      "hpp",
+      "hxx",
+      "inl",
+      "ipp",
+      "tpp"
+    ],
+    "cpp_standard": "unknown",
+    "exclude": [],
+    "gtest_paths": [],
+    "rules": {
+      "bug.branch-clone": {
+        "blocking": false
+      }
+    }
+  },
+  "coverage": {
+    "complete": true,
+    "scope": "project",
+    "empty_scope": false,
+    "eligible_files": 1,
+    "analyzed_files": 1,
+    "partial_files": 0,
+    "skipped_files": 0,
+    "eligible_bytes": 190,
+    "analyzed_bytes": 190,
+    "partial_bytes": 0,
+    "skipped_bytes": 0,
+    "excluded_files_or_directories": 0,
+    "excluded": [],
+    "issues": [],
+    "stages": {
+      "raw_parse": 1,
+      "preprocessing": 0,
+      "project_index": 0,
+      "git": 0
+    }
+  },
+  "findings": [],
+  "suppressions": [
+    {
+      "rule_id": "bug.branch-clone",
+      "path": "main.cpp",
+      "range": {
+        "start_byte": 30,
+        "end_byte": 115,
+        "start": {
+          "line": 2,
+          "column": 5
+        },
+        "end": {
+          "line": 2,
+          "column": 90
+        }
+      },
+      "reason": "cases will be extended independently",
+      "status": "matched",
+      "matches": [
+        "d3e218bc052407eaa8debee06827bc097865891f90a7fb0f6f677e1d91b0dea2"
+      ]
+    }
+  ],
+  "errors": [],
+  "summary": {
+    "findings": 0,
+    "blocking_findings": 0,
+    "suppressed_findings": 1,
+    "stale_suppressions": 0,
+    "skip_reasons": {},
+    "exit_code": 0
+  }
+}

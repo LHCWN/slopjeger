@@ -1,0 +1,351 @@
+mod suppression;
+
+use crate::config::{digest, Settings, MAX_WORKERS};
+use crate::diagnostic::{CoverageIssue, Finding, Location, Report, ReportError, Suppression};
+use crate::frontend::parse_cpp;
+use crate::rules::{self, Rule, Syntax};
+use crate::source::{display_path, Coordinates, Snapshot, SourceEntry};
+use std::collections::BTreeSet;
+use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[derive(Debug)]
+pub struct ScanOptions {
+    pub workers: usize,
+    pub partial_selection: bool,
+}
+
+impl Default for ScanOptions {
+    fn default() -> Self {
+        Self {
+            workers: 1,
+            partial_selection: false,
+        }
+    }
+}
+
+pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) -> Report {
+    if !(1..=MAX_WORKERS).contains(&options.workers) {
+        return Report::failed(
+            "invalid_request",
+            format!("worker count must be in 1..={MAX_WORKERS}"),
+        );
+    }
+    let mut report = Report {
+        active_config: Some(settings.active.clone()),
+        config_digest: Some(digest(
+            &serde_json::to_vec(&settings.active).expect("serializable settings"),
+        )),
+        ..Report::default()
+    };
+    if options.partial_selection {
+        report.coverage.scope = "selection";
+    }
+    let mut inventory = match snapshot.inventory(&settings.exclusions, &settings.active.extensions)
+    {
+        Ok(inventory) => inventory,
+        Err(error) => {
+            report.errors.push(ReportError {
+                code: "inventory_failed",
+                message: error.to_string(),
+                location: None,
+            });
+            report.finish();
+            return report;
+        }
+    };
+    inventory
+        .files
+        .sort_unstable_by_key(|entry| display_path(&entry.path));
+    inventory
+        .excluded
+        .sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    report.coverage.excluded_files_or_directories = inventory.excluded.len();
+    report.coverage.excluded = inventory.excluded;
+    report.coverage.eligible_files = inventory.files.len();
+    report.coverage.eligible_bytes = inventory.files.iter().map(|entry| entry.size).sum();
+    report.coverage.empty_scope = inventory.files.is_empty();
+
+    let selection: Vec<_> = rules::catalog()
+        .iter()
+        .filter(|rule| settings.active.rules.contains_key(rule.id))
+        .collect();
+    let workers = options.workers.clamp(1, inventory.files.len().max(1));
+    let records = if workers == 1 {
+        inventory
+            .files
+            .iter()
+            .map(|file| analyze(snapshot, file, settings, &selection))
+            .collect()
+    } else {
+        let next = AtomicUsize::new(0);
+        let files = &inventory.files;
+        let selection = &selection;
+        std::thread::scope(|scope| {
+            let jobs = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut records = Vec::new();
+                        while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                            records.push(analyze(snapshot, file, settings, selection));
+                        }
+                        records
+                    })
+                })
+                .collect::<Vec<_>>();
+            jobs.into_iter()
+                .flat_map(|job| job.join().expect("syntax worker completed"))
+                .collect::<Vec<_>>()
+        })
+    };
+    for record in records {
+        record.merge(&mut report);
+    }
+    report.findings.sort_unstable_by(|left, right| {
+        (
+            &left.path,
+            left.range.start_byte,
+            left.range.end_byte,
+            left.rule_id,
+        )
+            .cmp(&(
+                &right.path,
+                right.range.start_byte,
+                right.range.end_byte,
+                right.rule_id,
+            ))
+    });
+    report.suppressions.sort_unstable_by(|left, right| {
+        (&left.path, left.range.start_byte).cmp(&(&right.path, right.range.start_byte))
+    });
+    report.coverage.issues.sort_unstable_by(|left, right| {
+        (&left.path, left.reason).cmp(&(&right.path, right.reason))
+    });
+    report
+        .errors
+        .sort_unstable_by(|left, right| match (&left.location, &right.location) {
+            (Some(left), Some(right)) => {
+                (&left.path, left.range.start_byte).cmp(&(&right.path, right.range.start_byte))
+            }
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => (left.code, &left.message).cmp(&(right.code, &right.message)),
+        });
+    if settings.active.strict_coverage
+        && (report.coverage.skipped_files > 0 || report.coverage.partial_files > 0)
+    {
+        report.errors.push(ReportError {
+            code: "strict_coverage",
+            message: "strict coverage requires every eligible file to be fully analyzed".into(),
+            location: None,
+        });
+    }
+    report.finish();
+    report
+}
+
+struct FileReport {
+    path: String,
+    size: u64,
+    parsed: bool,
+    skipped: bool,
+    reasons: BTreeSet<&'static str>,
+    findings: Vec<Finding>,
+    suppressions: Vec<Suppression>,
+    errors: Vec<ReportError>,
+}
+
+impl FileReport {
+    fn skip(mut self, reason: &'static str) -> Self {
+        self.skipped = true;
+        self.reasons.insert(reason);
+        self
+    }
+
+    fn merge(self, report: &mut Report) {
+        let coverage = &mut report.coverage;
+        coverage.stages.raw_parse += usize::from(self.parsed);
+        if self.skipped {
+            coverage.skipped_files += 1;
+            coverage.skipped_bytes += self.size;
+        } else if self.reasons.is_empty() {
+            coverage.analyzed_files += 1;
+            coverage.analyzed_bytes += self.size;
+        } else {
+            coverage.partial_files += 1;
+            coverage.partial_bytes += self.size;
+        }
+        for reason in self.reasons {
+            coverage.issues.push(CoverageIssue {
+                path: self.path.clone(),
+                reason,
+                bytes: self.size,
+            });
+            if self.skipped {
+                *report.summary.skip_reasons.entry(reason).or_default() += 1;
+            }
+        }
+        report.findings.extend(self.findings);
+        report.suppressions.extend(self.suppressions);
+        report.errors.extend(self.errors);
+    }
+
+    fn read_failed(mut self, error: io::Error) -> Self {
+        self.errors.push(ReportError {
+            code: "source_read_failed",
+            message: format!("could not read {}: {error}", self.path),
+            location: None,
+        });
+        self.skip("read_failed")
+    }
+}
+
+fn analyze(
+    snapshot: &dyn Snapshot,
+    entry: &SourceEntry,
+    settings: &Settings,
+    selection: &[&Rule],
+) -> FileReport {
+    let mut result = FileReport {
+        path: display_path(&entry.path),
+        size: entry.size,
+        parsed: false,
+        skipped: false,
+        reasons: BTreeSet::new(),
+        findings: Vec::new(),
+        suppressions: Vec::new(),
+        errors: Vec::new(),
+    };
+    if entry.size > settings.active.max_file_bytes {
+        return result.skip("file_byte_limit");
+    }
+    let bytes = match snapshot.read(entry) {
+        Ok(bytes) if bytes.len() as u64 == entry.size => bytes,
+        Ok(_) => {
+            return result.read_failed(io::Error::other("byte count does not match inventory"))
+        }
+        Err(error) => return result.read_failed(error),
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return result.skip("invalid_utf8");
+    };
+    result.parsed = true;
+    let Some(tree) = parse_cpp(&bytes) else {
+        return result.skip("parser_unavailable");
+    };
+    let root = tree.root_node();
+    if root.has_error() {
+        result.reasons.insert("parse_error");
+    }
+
+    let mut gtest_from = settings.gtest_paths.includes(&entry.path).then_some(0);
+    let mut gtest_overrides = Vec::new();
+    if selection
+        .iter()
+        .any(|rule| rule.id == "tests.trivial-assertion")
+    {
+        for node in rules::descendants(root) {
+            match node.kind() {
+                "preproc_include" if node.parent() == Some(root) && !node.has_error() => {
+                    if let Some(path) = node.child_by_field_name("path") {
+                        if matches!(
+                            &text[path.byte_range()],
+                            "<gtest/gtest.h>" | "\"gtest/gtest.h\""
+                        ) {
+                            gtest_from.get_or_insert(node.end_byte());
+                        }
+                    }
+                }
+                "preproc_def" | "preproc_function_def" => {
+                    if let Some(name) = node.child_by_field_name("name") {
+                        let name = &text[name.byte_range()];
+                        if rules::gtest_name(name) {
+                            gtest_overrides.push(name);
+                        }
+                    }
+                }
+                "preproc_call" => {
+                    let Some(directive) = node.child_by_field_name("directive") else {
+                        continue;
+                    };
+                    if text[directive.byte_range()].trim_start_matches('#').trim() != "undef" {
+                        continue;
+                    }
+                    if let Some(argument) = node.child_by_field_name("argument") {
+                        // The grammar may include a trailing line comment in the argument.
+                        let spelling = &text[argument.byte_range()];
+                        let name = spelling.split("//").next().unwrap_or_default().trim();
+                        if rules::gtest_name(name) {
+                            gtest_overrides.push(name);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let syntax = Syntax {
+        text,
+        gtest_from,
+        gtest_overrides: &gtest_overrides,
+    };
+    let coordinates = Coordinates::new(text);
+    let mut pending = vec![root];
+    let mut directives = Vec::new();
+    while let Some(node) = pending.pop() {
+        if node.is_error() {
+            continue;
+        }
+        if rules::is_conditional(node.kind()) {
+            result.reasons.insert("conditional_source");
+            continue;
+        }
+        if node.kind().starts_with("preproc_") {
+            continue;
+        }
+        if node.kind() == "comment" {
+            suppression::collect(node, text, &coordinates, &mut directives, &mut result);
+            continue;
+        }
+        for rule in selection
+            .iter()
+            .filter(|rule| rule.node_kind == node.kind())
+        {
+            if node.has_error() {
+                continue;
+            }
+            if let Some(observation) = (rule.observe)(node, &syntax) {
+                let range = coordinates.range(observation.range);
+                let identity = format!(
+                    "{}:{}:{}:{}:{}",
+                    result.path, rule.id, rule.version, range.start_byte, range.end_byte
+                );
+                result.findings.push(Finding {
+                    rule_id: rule.id,
+                    rule_version: rule.version,
+                    severity: rule.severity,
+                    confidence: "high",
+                    blocking: settings.active.rules[rule.id].blocking,
+                    path: result.path.clone(),
+                    range,
+                    message: rule.description,
+                    evidence: rule.evidence.to_vec(),
+                    related_locations: observation
+                        .related
+                        .into_iter()
+                        .map(|range| Location {
+                            path: result.path.clone(),
+                            range: coordinates.range(range),
+                        })
+                        .collect(),
+                    suggestion: rule.suggestion,
+                    legitimate_if: rule.legitimate_if,
+                    fingerprint: digest(identity.as_bytes()),
+                });
+            }
+        }
+        pending.extend(rules::children(node).filter(|child| child.is_named()));
+    }
+    suppression::apply(directives, settings, &mut result);
+    result
+}

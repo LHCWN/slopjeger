@@ -1,0 +1,187 @@
+mod output;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use slopjeger_core::config::{
+    Overrides, Profile, Settings, Severity, MAX_WORKERS, POLICY_FILE_BYTES,
+};
+use slopjeger_core::diagnostic::Report;
+use slopjeger_core::engine::{scan, ScanOptions};
+use slopjeger_core::rules;
+use slopjeger_core::source::FilesystemSnapshot;
+use std::ffi::{OsStr, OsString};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(name = "slopjeger", version, about = "Source-only C++ checks")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Check a source tree or selected paths.
+    Check(Check),
+    /// List registered checks.
+    Rules,
+    /// Explain one registered check.
+    Explain { rule: String },
+}
+
+#[derive(Clone, Copy, Default, ValueEnum)]
+enum Format {
+    #[default]
+    Text,
+    Json,
+}
+
+#[derive(clap::Args)]
+struct Check {
+    /// Root containing the source tree and project policy.
+    #[arg(long, default_value = ".")]
+    root: PathBuf,
+    /// Restrict findings to these paths, relative to the scan root.
+    paths: Vec<PathBuf>,
+    /// Select the report format.
+    #[arg(long, value_enum, default_value = "text")]
+    format: Format,
+    /// Replace the selected rule set with these comma-separated IDs.
+    #[arg(long, value_delimiter = ',')]
+    only: Vec<String>,
+    /// Select minimal, slop or strict.
+    #[arg(long)]
+    profile: Option<Profile>,
+    /// Set the severity threshold for gate-eligible findings.
+    #[arg(long)]
+    fail_on: Option<Severity>,
+    /// Fail when any eligible file is only partially analyzed or skipped.
+    #[arg(long)]
+    strict_coverage: bool,
+    /// Maximum bytes per eligible file.
+    #[arg(long)]
+    max_file_bytes: Option<u64>,
+    /// Number of parser workers (1–32).
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=MAX_WORKERS as i64))]
+    workers: u32,
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => ExitCode::from(code),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(error) => {
+            let _ = writeln!(io::stderr().lock(), "slopjeger: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run() -> io::Result<u8> {
+    let args = std::env::args_os().collect::<Vec<_>>();
+    let cli = match Cli::try_parse_from(&args) {
+        Ok(cli) => cli,
+        Err(error) if !error.use_stderr() => {
+            error.print()?;
+            return Ok(0);
+        }
+        Err(error) if requests_json(&args) => {
+            return output::report(
+                &Report::failed("invalid_request", error.to_string()),
+                Format::Json,
+            );
+        }
+        Err(error) => {
+            error.print()?;
+            return Ok(2);
+        }
+    };
+    match cli.command {
+        Command::Check(request) => output::report(&check(&request), request.format),
+        Command::Rules => {
+            let mut stdout = io::stdout().lock();
+            for rule in rules::catalog() {
+                writeln!(stdout, "{}\t{} (advisory)", rule.id, rule.title)?;
+            }
+            Ok(0)
+        }
+        Command::Explain { rule } => {
+            let Some(rule) = rules::get(&rule) else {
+                writeln!(io::stderr().lock(), "unknown rule {rule:?}")?;
+                return Ok(2);
+            };
+            writeln!(
+                io::stdout().lock(),
+                "{} (version {}, advisory)\n\n{}\n{}\n{}",
+                rule.id,
+                rule.version,
+                rule.description,
+                rule.suggestion,
+                rule.legitimate_if
+            )?;
+            Ok(0)
+        }
+    }
+}
+
+fn requests_json(args: &[OsString]) -> bool {
+    if args.get(1).map(OsString::as_os_str) != Some(OsStr::new("check")) {
+        return false;
+    }
+    let mut args = args.iter().skip(2).take_while(|arg| *arg != "--");
+    while let Some(arg) = args.next() {
+        if arg == "--format=json"
+            || (arg == "--format" && args.next().is_some_and(|value| value == "json"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn check(request: &Check) -> Report {
+    match prepare(request) {
+        Ok((snapshot, settings)) => scan(
+            &snapshot,
+            &settings,
+            ScanOptions {
+                workers: request.workers as usize,
+                partial_selection: snapshot.is_partial_selection(),
+            },
+        ),
+        Err((code, message)) => Report::failed(code, message),
+    }
+}
+
+fn prepare(request: &Check) -> Result<(FilesystemSnapshot, Settings), (&'static str, String)> {
+    let mut snapshot = FilesystemSnapshot::new(&request.root)
+        .map_err(|error| ("invalid_root", error.to_string()))?;
+    let read_policy = |name| {
+        snapshot
+            .read_policy(name, POLICY_FILE_BYTES)
+            .map_err(|error| ("policy_read_failed", error.to_string()))
+            .and_then(|bytes| {
+                String::from_utf8(bytes.unwrap_or_default())
+                    .map_err(|error| ("invalid_configuration", format!("{name}: {error}")))
+            })
+    };
+    let config = read_policy(".slopjeger.toml")?;
+    let ignore = read_policy(".slopjegerignore")?;
+    let settings = Settings::new(
+        &config,
+        &ignore,
+        Overrides {
+            profile: request.profile,
+            fail_on: request.fail_on,
+            only: request.only.clone(),
+            max_file_bytes: request.max_file_bytes,
+            strict_coverage: request.strict_coverage,
+        },
+    )
+    .map_err(|error| ("invalid_configuration", error))?;
+    snapshot
+        .select(&request.paths)
+        .map_err(|error| ("invalid_selection", error.to_string()))?;
+    Ok((snapshot, settings))
+}

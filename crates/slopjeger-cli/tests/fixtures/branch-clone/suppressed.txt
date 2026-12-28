@@ -1,0 +1,8 @@
+int compute(bool retry) {
+    // slopjeger-ignore-next-line[bug.branch-clone]: cases will be extended independently
+    if (retry) {
+        return 1;
+    } else {
+        return 1;
+    }
+}

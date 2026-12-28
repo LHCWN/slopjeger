@@ -1,0 +1,235 @@
+use crate::rules;
+use crate::source::Exclusions;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+pub const POLICY_FILE_BYTES: u64 = 1_000_000;
+pub const MAX_FILE_BYTES: u64 = u32::MAX as u64 - 1;
+pub const MAX_WORKERS: usize = 32;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Profile {
+    Minimal,
+    #[default]
+    Slop,
+    Strict,
+}
+
+impl std::str::FromStr for Profile {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "minimal" => Ok(Self::Minimal),
+            "slop" => Ok(Self::Slop),
+            "strict" => Ok(Self::Strict),
+            _ => Err(format!(
+                "unknown profile {value:?}; expected minimal, slop or strict"
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Severity {
+    Info,
+    #[default]
+    Warning,
+    Error,
+}
+
+impl std::str::FromStr for Severity {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "info" => Ok(Self::Info),
+            "warning" => Ok(Self::Warning),
+            "error" => Ok(Self::Error),
+            _ => Err(format!(
+                "unknown severity {value:?}; expected info, warning or error"
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Config {
+    scan: Scan,
+    lint: Lint,
+    rules: BTreeMap<String, RulePolicy>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Scan {
+    exclude: Vec<String>,
+    cpp_standard: String,
+    extensions: Vec<String>,
+    max_file_bytes: u64,
+    gtest_paths: Vec<String>,
+}
+
+impl Default for Scan {
+    fn default() -> Self {
+        Self {
+            exclude: Vec::new(),
+            cpp_standard: "unknown".into(),
+            extensions: [
+                "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "ipp", "inl", "tpp",
+            ]
+            .map(String::from)
+            .into(),
+            max_file_bytes: 4_000_000,
+            gtest_paths: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Lint {
+    profile: Profile,
+    fail_on: Severity,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RulePolicy {
+    enabled: Option<bool>,
+    blocking: Option<bool>,
+}
+
+#[derive(Debug, Default)]
+pub struct Overrides {
+    pub profile: Option<Profile>,
+    pub fail_on: Option<Severity>,
+    pub only: Vec<String>,
+    pub max_file_bytes: Option<u64>,
+    pub strict_coverage: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ActiveConfig {
+    profile: Profile,
+    pub(crate) fail_on: Severity,
+    pub(crate) strict_coverage: bool,
+    pub(crate) max_file_bytes: u64,
+    pub(crate) extensions: Vec<String>,
+    cpp_standard: String,
+    exclude: Vec<String>,
+    gtest_paths: Vec<String>,
+    pub(crate) rules: BTreeMap<&'static str, ActiveRule>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ActiveRule {
+    pub blocking: bool,
+}
+
+#[derive(Debug)]
+pub struct Settings {
+    pub(crate) active: ActiveConfig,
+    pub(crate) exclusions: Exclusions,
+    pub(crate) gtest_paths: Exclusions,
+}
+
+impl Settings {
+    pub fn new(toml: &str, ignore: &str, overrides: Overrides) -> Result<Self, String> {
+        let config: Config =
+            toml::from_str(toml).map_err(|error| format!(".slopjeger.toml: {error}"))?;
+        for id in config.rules.keys().chain(&overrides.only) {
+            if rules::get(id).is_none() {
+                return Err(format!("unknown rule {id:?}"));
+            }
+        }
+        let profile = overrides.profile.unwrap_or(config.lint.profile);
+        let mut enabled = BTreeMap::new();
+        for rule in rules::catalog() {
+            let policy = config.rules.get(rule.id);
+            let selected = if overrides.only.is_empty() {
+                policy
+                    .and_then(|policy| policy.enabled)
+                    .unwrap_or(profile != Profile::Minimal || rule.minimal)
+            } else {
+                overrides.only.iter().any(|id| id == rule.id)
+            };
+            if selected {
+                enabled.insert(
+                    rule.id,
+                    ActiveRule {
+                        blocking: rule.gate_eligible
+                            && policy.and_then(|policy| policy.blocking).unwrap_or(false),
+                    },
+                );
+            }
+        }
+
+        let max_file_bytes = overrides
+            .max_file_bytes
+            .unwrap_or(config.scan.max_file_bytes);
+        if max_file_bytes == 0 || max_file_bytes > MAX_FILE_BYTES {
+            return Err(format!("max_file_bytes must be in 1..={MAX_FILE_BYTES}"));
+        }
+        if !matches!(
+            config.scan.cpp_standard.as_str(),
+            "unknown" | "c++11" | "c++14" | "c++17" | "c++20" | "c++23" | "c++26"
+        ) {
+            return Err("scan.cpp_standard must be unknown or a supported C++ standard".into());
+        }
+        let mut extensions = config.scan.extensions;
+        if extensions.is_empty()
+            || extensions.iter().any(|extension| {
+                extension.is_empty() || !extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            })
+        {
+            return Err(
+                "scan.extensions must list alphanumeric file extensions without dots".into(),
+            );
+        }
+        extensions
+            .iter_mut()
+            .for_each(|extension| extension.make_ascii_lowercase());
+        extensions.sort_unstable();
+        extensions.dedup();
+
+        let mut exclude = config.scan.exclude;
+        exclude.extend(
+            ignore
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                .map(str::to_owned),
+        );
+        exclude.sort_unstable();
+        exclude.dedup();
+        let exclusions = Exclusions::new(&exclude)?;
+        let mut gtest_paths = config.scan.gtest_paths;
+        gtest_paths.sort_unstable();
+        gtest_paths.dedup();
+        let gtest_matcher = Exclusions::new(&gtest_paths)?;
+        Ok(Self {
+            active: ActiveConfig {
+                profile,
+                fail_on: overrides.fail_on.unwrap_or(config.lint.fail_on),
+                strict_coverage: overrides.strict_coverage,
+                max_file_bytes,
+                extensions,
+                cpp_standard: config.scan.cpp_standard,
+                exclude,
+                gtest_paths,
+                rules: enabled,
+            },
+            exclusions,
+            gtest_paths: gtest_matcher,
+        })
+    }
+}
+
+pub(crate) fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}

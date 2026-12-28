@@ -18,6 +18,6 @@ The table gives dependency order. Estimate effort after M0 identifies the cost o
 
 ## What to do next
 
-1. Review [M0 evidence](../validation/M0.md). The raw and semantic probes passed on Linux and Windows. Start [M1a](foundation.md) with the CLI crate, source snapshots and the branch-clone fixture.
+1. Review the [M1a syntax preview](../validation/M1a.md) and confirm the hosted CI gate. Continue with [M1b](foundation.md), starting with preprocessing contexts and original-source mappings. The [M0 semantic probe](../validation/M0.md) provides the overload fixture.
 2. Prioritize a real policy walkthrough in [M2–M4](project.md). Follow a public API into a private component, show the source edge, add an allowed adapter and verify that the finding disappears. Then close a cycle by changing only a header and compare against the base.
 3. Use the [experiments plan](experiments.md) to evaluate additional architecture and AI-slop checks without turning every idea into a release dependency. Run [regressions](../validation/regressions.md) and [comparisons](../validation/comparison.md) at each gate.
