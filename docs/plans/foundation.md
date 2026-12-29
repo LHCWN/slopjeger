@@ -28,6 +28,8 @@
 
 ## M1b — prove the flagship path
 
+[Frontend implementation and validation progress](../validation/M1b.md)
+
 | Package | Work and artifacts | Pass condition |
 | --- | --- | --- |
 | 1b.1 Context and origins | Integrate the local frontend, ordered include search, explicit defines, source maps and budget counters. | Two translation units include the same header under opposite defines. Definitions stay separate. Repeated equivalent observations collapse. Truncated expansion yields a coverage reason and no definite claim. |

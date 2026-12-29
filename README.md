@@ -25,3 +25,5 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 [Documentation](docs/README.md) · [Syntax preview evidence](docs/validation/M1a.md) · [Roadmap](docs/plans/roadmap.md) · [Third-party source and licensing](crates/slopjeger-core/THIRD_PARTY.md)
 
 [Calibration results](docs/validation/calibration.md) · [DeepSeek PR review setup](docs/review.md)
+
+[Contributing](CONTRIBUTING.md) · [Agent guide](AGENTS.md)

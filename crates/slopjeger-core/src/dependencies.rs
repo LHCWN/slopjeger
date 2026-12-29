@@ -3,7 +3,9 @@
 //! Literal C++ include dependencies for one in-memory snapshot and search order.
 //! Resolution describes a path match, not proof of preprocessor execution.
 use crate::frontend::parse_cpp;
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::Bound::{Included, Unbounded};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
@@ -30,20 +32,28 @@ pub struct IncludeGraph {
 
 type Snapshot<'a> = BTreeMap<PathBuf, &'a [u8]>;
 
-fn normalize(path: &Path) -> Option<PathBuf> {
+fn normalize(path: &Path, mut visit_parent: impl FnMut(&Path)) -> Option<PathBuf> {
     let mut result = PathBuf::new();
     for part in path.components() {
         match part {
             Component::Normal(name) => result.push(name),
             Component::CurDir => (),
-            Component::ParentDir if result.pop() => (),
+            Component::ParentDir if !result.as_os_str().is_empty() => {
+                visit_parent(&result);
+                result.pop();
+            }
             _ => return None,
         }
     }
     Some(result)
 }
 
-fn resolve_include(from: &Path, literal: &str, roots: &[PathBuf], files: &Snapshot<'_>) -> Target {
+pub(crate) fn resolve_include<K: Borrow<Path> + Ord, V>(
+    from: &Path,
+    literal: &str,
+    roots: &[PathBuf],
+    files: &BTreeMap<K, V>,
+) -> Target {
     let (local_first, name) = match literal.as_bytes() {
         [b'"', .., b'"'] => (from.parent(), &literal[1..literal.len() - 1]),
         [b'<', .., b'>'] => (None, &literal[1..literal.len() - 1]),
@@ -61,11 +71,25 @@ fn resolve_include(from: &Path, literal: &str, roots: &[PathBuf], files: &Snapsh
         .into_iter()
         .chain(roots.iter().map(PathBuf::as_path))
     {
-        let Some(candidate) = normalize(&dir.join(name)) else {
+        let mut verified = true;
+        let Some(candidate) = normalize(&dir.join(name), |prefix| {
+            verified &= files
+                .range::<Path, _>((Included(prefix), Unbounded))
+                .next()
+                .is_some_and(|(path, _)| {
+                    path.borrow() != prefix && path.borrow().starts_with(prefix)
+                });
+        }) else {
             return Target::Unsupported;
         };
-        if files.contains_key(&candidate) {
-            return Target::Resolved(candidate);
+        if files.contains_key(candidate.as_path()) {
+            // An unlisted directory may be empty or excluded. Its presence
+            // could determine whether this root shadows any later root.
+            return if verified {
+                Target::Resolved(candidate)
+            } else {
+                Target::Unsupported
+            };
         }
     }
     Target::Missing

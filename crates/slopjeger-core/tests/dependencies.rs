@@ -136,3 +136,18 @@ fn directory_only_spellings_never_resolve_to_files() {
     assert_eq!(g.reachable_paths(from), [from].into());
     assert!(!g.affected_paths(Path::new("x.h")).contains(from));
 }
+
+#[test]
+fn traversal_cannot_erase_an_unverified_intermediate_directory() {
+    let code = "#include <sub/../api.h>\n#include \"../api.h\"\n";
+    let graph = graph(&[
+        ("src/m.cpp", code),
+        ("api.h", ""),
+        ("inc/api.h", ""),
+        ("other/sub/witness.h", ""),
+        ("other/api.h", ""),
+    ]);
+    let edges = graph.includes(Path::new("src/m.cpp")).unwrap();
+    assert_eq!(edges[0].target, Target::Unsupported);
+    assert_eq!(edges[1].target, Target::Resolved("api.h".into()));
+}
