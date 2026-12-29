@@ -5,7 +5,7 @@ use crate::frontend::lookup::{Lookup, Unresolved};
 use crate::frontend::preprocess::{
     CoverageReason, Limits, Origin, Preprocessor, SourceSpan, TranslationUnit,
 };
-use crate::rules::{self, lossy_conversion};
+use crate::rules::{self, LocalContext, LocalObservation};
 use crate::source::{display_path, Coordinates, SourceEntry};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -61,51 +61,53 @@ pub(super) fn analyze(
     if root.has_error() {
         result.reasons.insert("parse_error");
     }
-    let rule = rules::get(lossy_conversion::ID).expect("registered local rule");
-    for observation in lossy_conversion::observe(&unit, &lookup, &settings.registry) {
-        let primary = locations
-            .get(&observation.primary, None)
-            .expect("entry origin");
-        match observation.outcome {
-            Ok(loss) => {
-                let related_locations = locations.related(&loss);
-                let signature = &loss.call.declaration.signature;
-                let identity = format!(
-                    "{}:{}:{}:{}:{}",
-                    primary.path,
-                    rule.id,
-                    rule.version,
-                    primary.range.start_byte,
-                    primary.range.end_byte
-                );
-                result.findings.push(Finding {
-                    rule_id: rule.id,
-                    rule_version: rule.version,
-                    severity: rule.severity,
-                    confidence: "high",
-                    blocking: settings.active.rules[rule.id].blocking,
-                    path: primary.path,
-                    range: primary.range,
-                    message: rule.description,
-                    evidence: vec![
-                        format!(
-                            "The selected overload {}({}) returns {}.",
-                            signature.name,
-                            signature.parameters.join(", "),
-                            signature.result
-                        ),
-                        "The guard tests the failure state of the bound expected result."
-                            .to_owned(),
-                        format!("The enclosing function returns {}.", loss.outward_type),
-                        loss.conversion,
-                    ],
-                    related_locations,
-                    suggestion: rule.suggestion,
-                    legitimate_if: rule.legitimate_if,
-                    fingerprint: digest(identity.as_bytes()),
-                });
+    let context = LocalContext {
+        unit: &unit,
+        lookup: &lookup,
+        registry: &settings.registry,
+        test_path: settings.gtest_paths.includes(&entry.path),
+    };
+    for (rule, check) in rules::catalog().iter().filter_map(|rule| {
+        settings
+            .active
+            .rules
+            .contains_key(rule.id)
+            .then_some((rule, rule.local?))
+    }) {
+        for LocalObservation { primary, outcome } in check(&context) {
+            let primary = locations.get(&primary, None).expect("entry origin");
+            match outcome {
+                Ok(details) => {
+                    let mut related_locations = Vec::new();
+                    for witness in details.related {
+                        locations.origin(&witness.origin, witness.role, &mut related_locations);
+                    }
+                    let identity = format!(
+                        "{}:{}:{}:{}:{}",
+                        primary.path,
+                        rule.id,
+                        rule.version,
+                        primary.range.start_byte,
+                        primary.range.end_byte
+                    );
+                    result.findings.push(Finding {
+                        rule_id: rule.id,
+                        rule_version: rule.version,
+                        severity: rule.severity,
+                        confidence: "high",
+                        blocking: settings.active.rules[rule.id].blocking,
+                        path: primary.path,
+                        range: primary.range,
+                        message: rule.description,
+                        evidence: details.evidence,
+                        related_locations,
+                        suggestion: rule.suggestion,
+                        legitimate_if: rule.legitimate_if,
+                        fingerprint: digest(identity.as_bytes()),
+                    });
+                }
+                Err(reason) => result.issue(reason, Some(primary)),
             }
-            Err(reason) => result.issue(reason, Some(primary)),
         }
     }
 
@@ -127,7 +129,10 @@ pub(super) fn analyze(
                         .entry(span.path)
                         .or_insert_with(|| Coordinates::new(text));
                     suppression::collect(span.bytes, text, coordinates, result, |id| {
-                        !syntax_enabled || id.is_none_or(|id| id == rule.id)
+                        !syntax_enabled
+                            || id.is_none_or(|id| {
+                                rules::get(id).is_some_and(|rule| rule.local.is_some())
+                            })
                     });
                 }
             }
@@ -155,19 +160,6 @@ impl Locations<'_> {
             range: coordinates.range(span.bytes.clone()),
             role,
         })
-    }
-
-    fn related(&mut self, loss: &lossy_conversion::Loss) -> Vec<Location> {
-        let mut related = Vec::new();
-        related.extend(self.get(&loss.binding, Some("binding")));
-        related.extend(self.get(&loss.guard, Some("failure_guard")));
-        self.origin(&loss.call.origin, "call", &mut related);
-        self.origin(
-            &loss.call.declaration.origin,
-            "selected_declaration",
-            &mut related,
-        );
-        related
     }
 
     fn origin(&mut self, origin: &Origin, role: &'static str, related: &mut Vec<Location>) {

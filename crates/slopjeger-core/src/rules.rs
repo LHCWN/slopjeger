@@ -1,4 +1,7 @@
-pub(crate) mod lossy_conversion;
+mod failure_paths;
+mod local;
+mod lossy_conversion;
+mod result_use;
 mod syntax;
 
 pub(crate) use syntax::gtest_name;
@@ -25,6 +28,7 @@ pub struct Rule {
     pub gate_eligible: bool,
     pub(crate) minimal: bool,
     pub(crate) syntax: Option<SyntaxRule>,
+    pub(crate) local: Option<local::Check>,
 }
 
 pub(crate) struct SyntaxRule {
@@ -38,6 +42,8 @@ pub(crate) struct Syntax<'a> {
     pub gtest_overrides: &'a [&'a str],
 }
 
+pub(crate) use local::{Context as LocalContext, Observation as LocalObservation};
+
 static RULES: &[Rule] = &[
     Rule {
         id: "bug.branch-clone",
@@ -50,6 +56,7 @@ static RULES: &[Rule] = &[
         severity: Severity::Warning,
         gate_eligible: false,
         minimal: true,
+        local: None,
         syntax: Some(SyntaxRule { node_kind: "if_statement", observe: syntax::branch_clone }),
     },
     Rule {
@@ -63,6 +70,7 @@ static RULES: &[Rule] = &[
         severity: Severity::Warning,
         gate_eligible: false,
         minimal: true,
+        local: None,
         syntax: Some(SyntaxRule { node_kind: "catch_clause", observe: syntax::empty_catch }),
     },
     Rule {
@@ -76,6 +84,7 @@ static RULES: &[Rule] = &[
         severity: Severity::Warning,
         gate_eligible: false,
         minimal: true,
+        local: None,
         syntax: Some(SyntaxRule { node_kind: "binary_expression", observe: syntax::chained_comparison }),
     },
     Rule {
@@ -89,6 +98,7 @@ static RULES: &[Rule] = &[
         severity: Severity::Info,
         gate_eligible: false,
         minimal: false,
+        local: None,
         syntax: Some(SyntaxRule { node_kind: "function_definition", observe: syntax::redundant_return }),
     },
     Rule {
@@ -102,10 +112,11 @@ static RULES: &[Rule] = &[
         severity: Severity::Warning,
         gate_eligible: false,
         minimal: false,
+        local: None,
         syntax: Some(SyntaxRule { node_kind: "call_expression", observe: syntax::trivial_assertion }),
     },
     Rule {
-        id: lossy_conversion::ID,
+        id: "errors.lossy-conversion",
         version: 1,
         title: "Typed error converted to absence or generic status",
         description: "This failure branch drops the typed error from the return contract.",
@@ -116,7 +127,65 @@ static RULES: &[Rule] = &[
         gate_eligible: false,
         minimal: false,
         syntax: None,
+        local: Some(lossy_conversion::observe),
     },
+    Rule {
+        id: "errors.failure-as-success",
+        version: 1,
+        title: "Failure path returns success",
+        description: "This explicit failure path returns a success value.",
+        evidence: &[],
+        suggestion: "Propagate the failure or make successful recovery visible.",
+        legitimate_if: "The caller-facing contract deliberately treats this path as successful.",
+        severity: Severity::Warning,
+        gate_eligible: false,
+        minimal: false,
+        syntax: None,
+        local: Some(failure_paths::failure_as_success),
+    },
+    Rule {
+        id: "errors.mixed-domain-channels",
+        version: 1,
+        title: "Domain exception alongside returned failures",
+        description: "This function reports domain failures through both an escaping throw and an error return.",
+        evidence: &[],
+        suggestion: "Check whether callers are expected to handle both channels.",
+        legitimate_if: "This boundary documents and supports both failure channels.",
+        severity: Severity::Warning,
+        gate_eligible: false,
+        minimal: false,
+        syntax: None,
+        local: Some(failure_paths::mixed_domain_channels),
+    },
+    Rule {
+        id: "errors.ignored-result",
+        version: 1,
+        title: "Fallible or nodiscard result discarded",
+        description: "The selected call returns a result that is discarded or overwritten before an explicit use.",
+        evidence: &[],
+        suggestion: "Inspect the result or document an intentional discard.",
+        legitimate_if: "The caller deliberately needs only the operation's effects.",
+        severity: Severity::Warning,
+        gate_eligible: false,
+        minimal: false,
+        syntax: None,
+        local: Some(result_use::ignored_result),
+    },
+    Rule {
+        id: "slop.placeholder-success",
+        version: 1,
+        title: "Marked stub returns success",
+        description: "This explicitly marked stub returns an unconditional success value.",
+        evidence: &[],
+        suggestion: "Implement the marked operation or make its unavailable state visible to callers.",
+        legitimate_if: "This body is a deliberate test double, example, or no-op.",
+        severity: Severity::Warning,
+        gate_eligible: false,
+        minimal: false,
+        syntax: None,
+        local: Some(result_use::placeholder_success),
+    },
+
 ];
 
 pub fn catalog() -> &'static [Rule] {

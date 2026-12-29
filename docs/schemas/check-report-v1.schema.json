@@ -48,19 +48,24 @@
           "additionalProperties": false,
           "required": ["functions"],
           "properties": {
+            "domain_exceptions": {"$ref": "#/$defs/strings"},
+            "exception_boundaries": {"$ref": "#/$defs/strings"},
             "functions": {
               "type": "array",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["name", "parameter_types", "result_type", "contract", "success"],
+                "required": ["name", "parameter_types", "result_type", "contract"],
                 "properties": {
                   "name": {"type": "string"},
                   "parameter_types": {"$ref": "#/$defs/strings"},
                   "result_type": {"type": "string"},
-                  "contract": {"const": "status"},
+                  "contract": {"enum": ["status", "logging"]},
                   "success": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}
-                }
+                },
+                "if": {"properties": {"contract": {"const": "status"}}},
+                "then": {"required": ["success"]},
+                "else": {"properties": {"success": false}}
               }
             }
           }
@@ -119,7 +124,7 @@
                 "unsupported_preprocess_source", "unsupported_directive", "invalid_conditional", "unsupported_condition", "unsupported_macro",
                 "preprocess_file_byte_limit", "preprocess_input_byte_limit", "preprocess_output_byte_limit", "include_depth_limit",
                 "include_file_visit_limit", "macro_expansion_limit", "unmapped_semantic_origin", "unresolved_return_contract",
-                "unsupported_local_flow", "unsupported_failure_guard", "no_call_candidate", "unresolved_overload", "unsupported_call_lookup"
+                "unsupported_local_flow", "unsupported_failure_guard", "no_call_candidate", "unresolved_overload", "unsupported_call_lookup", "unresolved_domain_exception"
               ]},
               "bytes": {"$ref": "#/$defs/count"},
               "location": {"$ref": "#/$defs/location"}
@@ -166,7 +171,7 @@
       "properties": {
         "path": {"type": "string"},
         "range": {"$ref": "#/$defs/range"},
-        "role": {"enum": ["binding", "failure_guard", "call", "selected_declaration", "macro_invocation", "macro_replacement"]}
+        "role": {"enum": ["binding", "failure_guard", "call", "selected_declaration", "macro_invocation", "macro_replacement", "catch_handler", "logging_call", "error_return", "nodiscard_attribute", "stub_marker"]}
       }
     },
     "finding": {

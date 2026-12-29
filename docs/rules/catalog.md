@@ -30,7 +30,7 @@ These checks are candidate complements to `bugprone-branch-clone`, `bugprone-emp
 
 | ID | Stage / facts | Rule / legitimate exceptions |
 | --- | --- | --- |
-| slop.placeholder-success | P0/S/L | Explicit TODO/stub/not-implemented marker in a body together with recognized unconditional success/constant result. Exclude examples, mocks, deliberate no-op and unsupported contracts. |
+| slop.placeholder-success | P0/S/L | [Explicit stub marker and unconditional success](placeholder-success.md). |
 | tests.trivial-assertion | P0/S | Recognized test assertion with literal true or tautological constant comparison. No claim about test coverage from one assertion. |
 | errors.lossy-conversion | P0/L | [error checks and convention drift](error-checks.md), observational diagnostic. |
 | errors.failure-as-success | P0/L | [error checks and convention drift](error-checks.md), only supported explicit failure paths. |

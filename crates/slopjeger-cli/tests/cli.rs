@@ -385,7 +385,7 @@ fn rules_and_explain_use_the_same_catalog() {
     let cmd = cli(root.path(), &["rules"]);
     assert!(cmd.status.success());
     let list = String::from_utf8(cmd.stdout).unwrap();
-    assert_eq!(list.lines().count(), 6);
+    assert_eq!(list.lines().count(), 10);
     for line in list.lines() {
         let (id, _) = line.split_once('\t').unwrap();
         let detail = cli(root.path(), &["explain", id]);
@@ -1007,4 +1007,98 @@ fn lossy_conversion_reuses_local_scope_for_repeated_candidates() {
         ),
         "result999"
     );
+}
+
+const M1C_RULES: &str = concat!(
+    "bug.branch-clone,bug.empty-catch,bug.chained-comparison,simplify.redundant-return,",
+    "tests.trivial-assertion,errors.lossy-conversion,errors.failure-as-success,",
+    "errors.mixed-domain-channels,errors.ignored-result,slop.placeholder-success"
+);
+
+#[test]
+fn all_ten_local_rules_share_a_standalone_scan() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../slopjeger-core/tests/fixtures/local");
+    for name in ["api.hpp", "main.cpp", "gtest.cpp"] {
+        fs::copy(source.join(name), dir.join(name)).unwrap();
+    }
+    fs::copy(source.join("policy.toml"), dir.join(".slopjeger.toml")).unwrap();
+    let only = format!("--only={M1C_RULES}");
+    let args = ["check", ".", &only, "--format=json", "--strict-coverage"];
+    let report = json(dir, &args, 0);
+    assert_eq!(report["coverage"]["complete"], true);
+    assert_eq!(report["coverage"]["stages"]["raw_parse"], 3);
+    assert_eq!(report["coverage"]["stages"]["preprocessing"], 3);
+    assert_eq!(report["summary"]["findings"], 10);
+    assert_eq!(report["summary"]["blocking_findings"], 0);
+    let findings = report["findings"].as_array().unwrap();
+    for id in M1C_RULES.split(',') {
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding["rule_id"] == id)
+                .count(),
+            1,
+            "{id}"
+        );
+    }
+    let serial = cli(dir, &args);
+    let parallel = cli(dir, &[&args[..], &["--workers=4"]].concat());
+    assert_eq!(
+        serial.stdout,
+        include_bytes!("fixtures/golden/local-rules.json")
+    );
+    assert_eq!(serial.stdout, parallel.stdout);
+    assert!(parallel.status.success());
+
+    let syntax = json(
+        dir,
+        &["check", ".", "--format=json", "--strict-coverage"],
+        0,
+    );
+    assert_eq!(syntax["coverage"]["stages"]["preprocessing"], 0);
+    assert_eq!(syntax["summary"]["findings"], 5);
+
+    let limited = json(dir, &[&args[..], &["--max-file-bytes=256"]].concat(), 2);
+    assert_eq!(limited["coverage"]["skipped_files"], 2);
+    assert_eq!(limited["summary"]["skip_reasons"]["file_byte_limit"], 2);
+    assert_eq!(limited["summary"]["findings"], 1);
+    assert_eq!(limited["findings"][0]["rule_id"], "tests.trivial-assertion");
+
+    let main = dir.join("main.cpp");
+    let snippet = fs::read_to_string(&main).unwrap().replace(
+        "    io::number(path);",
+        "    // slopjeger-ignore-next-line[errors.ignored-result]: deliberately discarded\n    io::number(path);",
+    );
+    fs::write(&main, snippet).unwrap();
+    let waived = json(dir, &args, 0);
+    assert_eq!(waived["summary"]["findings"], 9);
+    assert_eq!(waived["summary"]["suppressed_findings"], 1);
+    assert_eq!(waived["suppressions"][0]["status"], "matched");
+}
+
+#[test]
+fn validates_local_rule_model_configuration() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let policy = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../slopjeger-core/tests/fixtures/local/policy.toml");
+    let policy = fs::read_to_string(policy).unwrap();
+    for invalid in [
+        policy.replace(
+            "contract = \"logging\"",
+            "contract = \"logging\"\nsuccess = 0",
+        ),
+        policy.replace("result_type = \"void\"", "result_type = \"int\""),
+        policy.replace("success = 1", ""),
+        policy.replace("::DomainError", "DomainError*"),
+    ] {
+        fs::write(dir.join(".slopjeger.toml"), invalid).unwrap();
+        assert_eq!(
+            json(dir, &["check", "--format=json"], 2)["errors"][0]["code"],
+            "invalid_configuration"
+        );
+    }
 }

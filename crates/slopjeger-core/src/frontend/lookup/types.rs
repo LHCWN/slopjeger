@@ -79,6 +79,8 @@ fn object_type<'tree>(
             "type_qualifier" if !constant && &source[child.byte_range()] == "const" => {
                 constant = true
             }
+            "attribute_declaration"
+                if !parameter && super::type_neutral_attributes(child, source) => {}
             "storage_class_specifier"
                 if matches!(&source[child.byte_range()], "extern" | "static") => {}
             _ => return Err(Unresolved::UnsupportedSyntax),

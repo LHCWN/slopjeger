@@ -1,12 +1,13 @@
 //! Return contracts for selected function declarations.
 use crate::frontend::lookup::{canonical_type, SelectedCall, Signature};
-use std::collections::{btree_map::Entry, BTreeMap};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Contract {
     Expected,
     Optional,
     Status { success: i32 },
+    Logging,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,12 +26,16 @@ pub struct Model {
 pub enum ModelError {
     InvalidSignature(Signature),
     InvalidStatus(Signature),
+    InvalidLogging(Signature),
     ConflictingContracts(Signature),
 }
 
 #[derive(Debug, Default)]
 pub struct Registry {
     configured: BTreeMap<Signature, Contract>,
+    logging_names: BTreeSet<String>,
+    domain_exceptions: BTreeSet<String>,
+    exception_boundaries: BTreeSet<String>,
 }
 
 impl Registry {
@@ -49,6 +54,12 @@ impl Registry {
                     return Err(ModelError::InvalidStatus(normalized));
                 }
             }
+            if contract == Contract::Logging {
+                if normalized.result != "void" {
+                    return Err(ModelError::InvalidLogging(normalized));
+                }
+                registry.logging_names.insert(normalized.name.clone());
+            }
             match registry.configured.entry(normalized) {
                 Entry::Occupied(entry) if *entry.get() != contract => {
                     return Err(ModelError::ConflictingContracts(entry.key().clone()));
@@ -60,6 +71,42 @@ impl Registry {
             }
         }
         Ok(registry)
+    }
+
+    pub(crate) fn with_exceptions(
+        mut self,
+        types: &[String],
+        boundaries: &[String],
+    ) -> Result<Self, String> {
+        let names = |entries: &[String]| -> Result<BTreeSet<String>, String> {
+            entries
+                .iter()
+                .map(|name| {
+                    qualified_name(name)
+                        .map(str::to_owned)
+                        .ok_or_else(|| format!("invalid exception model name {name:?}"))
+                })
+                .collect()
+        };
+        self.domain_exceptions = names(types)?;
+        self.exception_boundaries = names(boundaries)?;
+        Ok(self)
+    }
+
+    pub(crate) fn is_domain_exception(&self, name: &str) -> bool {
+        self.domain_exceptions.contains(name)
+    }
+
+    pub(crate) fn has_domain_exceptions(&self) -> bool {
+        !self.domain_exceptions.is_empty()
+    }
+
+    pub(crate) fn is_exception_boundary(&self, name: &str) -> bool {
+        self.exception_boundaries.contains(name)
+    }
+
+    pub(crate) fn is_configured_logger(&self, name: &str) -> bool {
+        self.logging_names.contains(name)
     }
 
     pub fn classify(&self, call: &SelectedCall) -> Option<Model> {
@@ -91,14 +138,15 @@ pub(crate) fn standard_contract(result: &str) -> Option<Contract> {
     }
 }
 
+fn qualified_name(name: &str) -> Option<&str> {
+    let name = name.strip_prefix("::").unwrap_or(name);
+    name.split("::")
+        .all(crate::frontend::lookup::plain_identifier)
+        .then_some(name)
+}
+
 fn normalize(signature: &Signature) -> Option<Signature> {
-    let name = signature.name.strip_prefix("::").unwrap_or(&signature.name);
-    if name
-        .split("::")
-        .any(|part| !crate::frontend::lookup::plain_identifier(part))
-    {
-        return None;
-    }
+    let name = qualified_name(&signature.name)?;
     let mut parameters = signature
         .parameters
         .iter()

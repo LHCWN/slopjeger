@@ -1,1 +1,2 @@
 crates/slopjeger-cli/tests/fixtures/** text eol=lf
+crates/slopjeger-core/tests/fixtures/local/** text eol=lf

@@ -34,9 +34,9 @@ A suppression is a standalone, single-line C++ comment with one registered rule 
 
 The report records matched, stale, disabled and unverified suppressions. An unmatched directive in partially analyzed source is unverified. Malformed active directives and unknown configuration keys or rule IDs fail with exit 2. The scan supports the keys in the example and `scan.cpp_standard`, which is recorded in the report. Syntax matching uses the same grammar across standard settings.
 
-## Opt-in error conversion check
+## Opt-in local checks
 
-Use `--only errors.lossy-conversion` to run the check by itself or enable it in project policy alongside the selected syntax profile.
+Select a local rule with `--only` or enable it in project policy alongside the selected syntax profile. The local rules are `errors.lossy-conversion`, `errors.failure-as-success`, `errors.mixed-domain-channels`, `errors.ignored-result` and `slop.placeholder-success`.
 
 ```toml
 [frontend]
@@ -46,17 +46,29 @@ defines = ["FEATURE_X=1"]
 [rules."errors.lossy-conversion"]
 enabled = true
 
+[models]
+domain_exceptions = ["storage::LoadError"]
+exception_boundaries = ["load_legacy"]
+
 [[models.functions]]
 name = "load_status"
 parameter_types = ["Path const&"]
 result_type = "int"
 contract = "status"
 success = 0
+
+[[models.functions]]
+name = "telemetry::log_failure"
+parameter_types = []
+result_type = "void"
+contract = "logging"
 ```
 
 Quoted includes first search the including file's directory. Both include forms search `frontend.include_paths` in the listed order. Positional checks probe include paths as they encounter active directives. Paths stay inside the snapshot root and obey source exclusions and extensions. Defines accept `NAME` or `NAME=decimal` and apply separately to each selected entry. Both arrays are optional. Configured directories and system headers need to exist in the snapshot to participate in lookup.
 
-An exact function status model is optional. It includes the name, all parameter types and the result type. `success` is an integer for `int` status and `0` or `1` for `bool` status. The validator rejects conflicting contracts for the same normalized signature. The report records configured frontend settings and models as part of `active_config` and the config digest.
+An exact function model includes the name, all parameter types and the result type. For `contract = "status"`, `success` is an integer for `int` status and `0` or `1` for `bool` status. For `contract = "logging"`, the result type is `void` and the entry omits `success`. The failure-path check recognizes calls such as `::telemetry::log_failure()` when the selected declaration has no parameters. Default arguments may perform work before logging. An unresolved configured logging call yields a coverage issue. The validator rejects conflicting contracts for the same normalized signature.
+
+`domain_exceptions` lists exact resolved record names for the mixed-channel check. `exception_boundaries` lists function names where both channels are intentional. A boundary applies to all overloads of the named function. Both arrays are optional. The report includes configured frontend settings and models in `active_config` and the config digest.
 
 ## Proposed pilot settings
 

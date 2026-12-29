@@ -66,10 +66,9 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
         .iter()
         .filter(|rule| rule.syntax.is_some() && settings.active.rules.contains_key(rule.id))
         .collect();
-    let local = settings
-        .active
-        .rules
-        .contains_key(rules::lossy_conversion::ID);
+    let local = rules::catalog()
+        .iter()
+        .any(|rule| rule.local.is_some() && settings.active.rules.contains_key(rule.id));
     report.coverage.excluded_files_or_directories = inventory.excluded.len();
     report.coverage.excluded = std::mem::take(&mut inventory.excluded);
     report.coverage.eligible_files = inventory.files.len();
@@ -131,6 +130,10 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
         .coverage
         .issues
         .sort_unstable_by(|left, right| coverage_issue_key(left).cmp(&coverage_issue_key(right)));
+    report
+        .coverage
+        .issues
+        .dedup_by(|left, right| coverage_issue_key(left) == coverage_issue_key(right));
     report
         .errors
         .sort_unstable_by(|left, right| match (&left.location, &right.location) {
@@ -375,7 +378,8 @@ fn analyze_syntax(
         }
         if node.kind() == "comment" {
             suppression::collect(node.byte_range(), text, &coordinates, result, |id| {
-                !semantic_parsed || id.is_some_and(|id| id != rules::lossy_conversion::ID)
+                !semantic_parsed
+                    || id.is_some_and(|id| rules::get(id).is_some_and(|rule| rule.local.is_none()))
             });
             continue;
         }

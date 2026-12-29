@@ -16,7 +16,7 @@ def main():
     validator = Draft202012Validator(schema)
     for name in (
         "advisory", "blocking", "clean", "failure", "suppressed",
-        "lossy-conversion", "lossy-conversion-unresolved",
+        "lossy-conversion", "lossy-conversion-unresolved", "local-rules",
     ):
         report = GOLDENS / f"{name}.json"
         validator.validate(json.loads(report.read_text(encoding="utf-8")))

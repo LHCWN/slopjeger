@@ -1,32 +1,12 @@
-use super::children;
-use crate::frontend::lookup::{
-    plain_identifier, spells_standard_nullopt, Lookup, SelectedCall, Unresolved,
+use super::local::{
+    binding, call_witnesses, condition, empty_list, field, in_entry, lookup_reason, named,
+    negated_binding, returned, signature_evidence, sole_statement, status_literal, Context,
+    Details, Observation, Witness,
 };
-use crate::frontend::preprocess::{SourceSpan, TranslationUnit};
-use crate::models::{standard_contract, Contract, Registry};
+use crate::frontend::lookup::spells_standard_nullopt;
+use crate::models::{standard_contract, Contract};
 use std::collections::BTreeMap;
 use tree_sitter::Node;
-
-pub(crate) const ID: &str = "errors.lossy-conversion";
-
-pub(crate) struct Observation {
-    pub primary: SourceSpan,
-    pub outcome: Result<Loss, &'static str>,
-}
-
-pub(crate) struct Loss {
-    pub binding: SourceSpan,
-    pub guard: SourceSpan,
-    pub call: SelectedCall,
-    pub outward_type: String,
-    pub conversion: String,
-}
-
-struct Binding<'tree> {
-    name: Node<'tree>,
-    call: Node<'tree>,
-    index: usize,
-}
 
 struct GuardedReturn<'tree> {
     condition: Node<'tree>,
@@ -36,25 +16,17 @@ struct GuardedReturn<'tree> {
     expression: Node<'tree>,
 }
 
-pub(crate) fn observe(
-    unit: &TranslationUnit,
-    lookup: &Lookup<'_>,
-    registry: &Registry,
-) -> Vec<Observation> {
-    let root = lookup.tree().root_node();
+pub(super) fn observe(context: &Context<'_, '_>) -> Vec<Observation> {
+    let Context {
+        unit,
+        lookup,
+        registry,
+        ..
+    } = *context;
     let text = unit.text();
     let mut observations = Vec::new();
 
-    for function in named(root).filter(|node| node.kind() == "function_definition") {
-        let Some(body) = field(function, "body").filter(|node| node.kind() == "compound_statement")
-        else {
-            continue;
-        };
-        // Analyze each entry in its own context. Included code supplies
-        // declarations and macro evidence for the entry.
-        if !in_entry(unit, function.start_byte()) {
-            continue;
-        }
+    for (function, body) in context.functions() {
         let mut bindings = BTreeMap::new();
         for (index, statement) in named(body).enumerate() {
             if let Some(binding) = binding(statement, text, index) {
@@ -139,12 +111,20 @@ pub(crate) fn observe(
                         .filter(|span| span.path.as_ref() == unit.entry)
                         .ok_or("unmapped_semantic_origin")
                 };
-                Ok(Some(Loss {
-                    binding: span(binding.name)?,
-                    guard: span(guard.condition)?,
-                    call,
-                    outward_type,
-                    conversion,
+                let mut related = vec![
+                    Witness::written(span(binding.name)?, "binding"),
+                    Witness::written(span(guard.condition)?, "failure_guard"),
+                ];
+                related.extend(call_witnesses(&call));
+                Ok(Some(Details {
+                    evidence: vec![
+                        signature_evidence(&call),
+                        "The guard tests the failure state of the bound expected result."
+                            .to_owned(),
+                        format!("The enclosing function returns {outward_type}."),
+                        conversion,
+                    ],
+                    related,
                 }))
             })();
             let outcome = match outcome {
@@ -172,105 +152,13 @@ pub(crate) fn observe(
     observations
 }
 
-fn field<'tree>(node: Node<'tree>, name: &str) -> Option<Node<'tree>> {
-    node.child_by_field_name(name)
-}
-
-fn named(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    children(node).filter(|child| child.is_named() && child.kind() != "comment")
-}
-
-fn in_entry(unit: &TranslationUnit, start: usize) -> bool {
-    unit.origin(start..start + 1)
-        .and_then(|origin| origin.spelling)
-        .is_some_and(|span| span.path.as_ref() == unit.entry)
-}
-
-fn binding<'tree>(node: Node<'tree>, text: &str, index: usize) -> Option<Binding<'tree>> {
-    if node.kind() != "declaration" || node.has_error() {
-        return None;
-    }
-    let ty = field(node, "type")?;
-    let decl = field(node, "declarator")?;
-    if &text[ty.byte_range()] != "auto"
-        || decl.kind() != "init_declarator"
-        || named(node).any(|part| {
-            part != ty
-                && part != decl
-                && !(part.kind() == "type_qualifier" && &text[part.byte_range()] == "const")
-        })
-    {
-        return None;
-    }
-    let name = field(decl, "declarator")?;
-    let call = unparenthesize(field(decl, "value")?);
-    (name.kind() == "identifier"
-        && plain_identifier(&text[name.byte_range()])
-        && call.kind() == "call_expression")
-        .then_some(Binding { name, call, index })
-}
-
-fn unparenthesize(mut node: Node<'_>) -> Node<'_> {
-    while node.kind() == "parenthesized_expression" {
-        let Some(inner) = named(node).next() else {
-            break;
-        };
-        node = inner;
-    }
-    node
-}
-
 fn guarded_return<'tree>(node: Node<'tree>, text: &str) -> Option<GuardedReturn<'tree>> {
-    if node.kind() != "if_statement"
-        || node.has_error()
-        || children(node).any(|token| matches!(token.kind(), "constexpr" | "consteval"))
-    {
-        return None;
-    }
-    let condition = field(node, "condition")?;
-    let value = field(condition, "value")?;
-    if !named(condition).eq([value]) {
-        return None;
-    }
-    let guard = unparenthesize(value);
-    if guard.kind() != "unary_expression"
-        || !matches!(field(guard, "operator")?.kind(), "!" | "not")
-    {
-        return None;
-    }
-    let tested = unparenthesize(field(guard, "argument")?);
-    let member = tested.kind() == "call_expression";
-    let name = if member {
-        let access = field(tested, "function")?;
-        let dot = field(access, "operator")?;
-        if access.kind() != "field_expression"
-            || dot.kind() != "."
-            || &text[field(access, "field")?.byte_range()] != "has_value"
-            || named(field(tested, "arguments")?).next().is_some()
-        {
-            return None;
-        }
-        field(access, "argument")?
-    } else {
-        tested
-    };
-    if name.kind() != "identifier" {
-        return None;
-    }
-    let mut ret = field(node, "consequence")?;
-    if ret.kind() == "compound_statement" {
-        let mut statements = named(ret);
-        ret = statements.next()?;
-        if statements.next().is_some() {
-            return None;
-        }
-    }
-    if ret.kind() != "return_statement" {
-        return None;
-    }
-    let expression = unparenthesize(named(ret).next()?);
+    let (condition, guard) = condition(node)?;
+    let (name, member) = negated_binding(guard, text)?;
+    let ret = sole_statement(field(node, "consequence")?)?;
+    let expression = returned(ret)?;
     let supported = match expression.kind() {
-        "initializer_list" => named(expression).next().is_none(),
+        "initializer_list" => empty_list(expression),
         "qualified_identifier" => spells_standard_nullopt(expression, text),
         "number_literal" | "unary_expression" | "true" | "false" => true,
         _ => false,
@@ -282,45 +170,4 @@ fn guarded_return<'tree>(node: Node<'tree>, text: &str) -> Option<GuardedReturn<
         statement: ret,
         expression,
     })
-}
-
-fn status_literal(node: Node<'_>, text: &str, result: &str) -> Option<i32> {
-    let spelling = &text[node.byte_range()];
-    match (result, spelling) {
-        ("bool" | "bool const", "true") => Some(1),
-        ("bool" | "bool const", "false") => Some(0),
-        ("int" | "int const", _) => {
-            let (negative, digits) = match node.kind() {
-                "number_literal" => match spelling.strip_prefix('-') {
-                    Some(digits) => (true, digits),
-                    None => (false, spelling),
-                },
-                "unary_expression" if field(node, "operator")?.kind() == "-" => {
-                    let operand = unparenthesize(field(node, "argument")?);
-                    if operand.kind() != "number_literal" {
-                        return None;
-                    }
-                    (true, &text[operand.byte_range()])
-                }
-                _ => return None,
-            };
-            if digits.len() > 1 && digits.starts_with('0')
-                || !digits.bytes().all(|byte| byte.is_ascii_digit())
-            {
-                return None;
-            }
-            let magnitude = i64::from(digits.parse::<u32>().ok()?);
-            i32::try_from(if negative { -magnitude } else { magnitude }).ok()
-        }
-        _ => None,
-    }
-}
-
-fn lookup_reason(reason: Unresolved) -> &'static str {
-    match reason {
-        Unresolved::NoCandidate => "no_call_candidate",
-        Unresolved::Candidates(_) => "unresolved_overload",
-        Unresolved::UnmappedOrigin => "unmapped_semantic_origin",
-        _ => "unsupported_call_lookup",
-    }
 }

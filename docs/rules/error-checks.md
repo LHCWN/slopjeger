@@ -32,7 +32,7 @@ std::expected<void, StoreError> persist(Config const& c) {
     try {
         writeFile(c);
     } catch (const StoreException& e) {
-        log(e.what());
+        ::telemetry::log_failure();
         return {};  // Success for std::expected<void, StoreError>.
     }
     return {};
@@ -41,6 +41,8 @@ std::expected<void, StoreError> persist(Config const& c) {
 
 Report catch and success evidence. If code attempts recovery or status semantics cannot be established, abstain or emit review-only finding. No invented replacement error value. An explicit successful fallback is not automatically swallowed error.
 
+The implemented rule checks direct catches and failure guards in the outer body of a free function. It recognizes an adjacent `auto` binding of a qualified call, negated `std::expected` guards, and simple comparisons against the configured failure or success value of a status result. A success return is `{}` for a resolved `std::expected` or an exact literal for a configured status. A branch may call an explicitly global, parameterless function modeled as logging before its return. An unresolved configured logger yields a coverage issue. The check follows nonthrowing literal statements in execution order and stops at a proven nonthrowing return. For a throw of a supported literal or a braced construction of a resolved empty record, the first compatible handler determines the match. An unresolved throw or handler type in this local shape yields coverage uncertainty. Parser recovery in a `try` leaves its handlers outside definite findings. The finding includes the return and the guard or catch, plus the selected call declaration when applicable. [Configuring status and logging models](../configuration.md)
+
 **errors.mixed-domain-channels (M1c):** an explicit domain failure throw in an API returning expected/status.
 
 ```cpp
@@ -48,14 +50,18 @@ std::expected<Config, LoadError> read(Path const& p) {
     if (!isSupported(p))
         throw InvalidConfig{};
     if (!exists(p))
-        return std::unexpected(LoadError::Missing);
+        return std::unexpected(LoadError{});
     return Config{};
 }
 ```
 
 Report a direct visible throw alongside an explicit returned error for review only when the thrown type is modeled as a domain failure or supported evidence links it to a comparable domain failure. Otherwise describe the explicit channel without claiming a policy inconsistency. A configured no-domain-exception policy may promote only violations within its established scope. Exclude or downgrade unknown local handler compatibility, infrastructure exceptions, lambdas and explicit exception-enabled boundary contracts. Do not implement transitive escape analysis to force this check.
 
+The implemented advisory rule pairs an intact braced throw of a configured domain exception with an explicit `std::unexpected` construction or a configured literal failure status in the same free function. Lookup handles compatible visible `std::unexpected` declarations and deduction guides, including constructions with an explicit type argument. Each site is a direct statement or the sole statement in an outer `if` branch. A terminating branch or `try` can rule out later sites. A loop with unproven fallthrough ends the local walk. A recognizable literal status return with an unresolved outward contract produces a coverage issue. The rule skips throws inside `try` statements and respects named exception boundaries from project policy. [Configuring domain exceptions and boundaries](../configuration.md)
+
 **errors.ignored-result (M1c):** explicit [[nodiscard]] or modeled fallible result discarded/overwritten in a supported local use. Do not infer fallibility solely from name or status int. Explicit documented discards are eligible suppression. Do not ban valid calls whose effects alone matter.
+
+An explicitly qualified call or an unqualified zero-argument call can supply the selected declaration. A visible `[[nodiscard]]` on a declaration or redeclaration, a resolved `std::expected` return, or an exact status model establishes the contract. The attribute can share a list or appear beside separate lists of known type-neutral attributes. The check covers standalone call expressions and a simple overwrite of a built-in scalar immediately after an `auto` initializer. A by-value `auto` initializer drops top-level `const`. Class assignment may read the old value, including when `std::expected` assigns its payload. Explicit void casts and overwrites that read the original value are valid discards or uses. Macro invocations and replacement lists are recorded separately where available.
 
 **errors.ambiguous-absence (M2 candidate):** an optional-returning API maps both an established not-found case and an established failure to nullopt. Show both paths; no warning from optional alone.
 

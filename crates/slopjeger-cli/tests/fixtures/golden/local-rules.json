@@ -1,0 +1,726 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "mode": "check",
+  "config_digest": "d21e66d750a9e0143625c325e10b21cbede73e869d0e44e4582c6e602abbacfc",
+  "active_config": {
+    "profile": "slop",
+    "fail_on": "warning",
+    "strict_coverage": true,
+    "max_file_bytes": 4000000,
+    "extensions": [
+      "c",
+      "cc",
+      "cpp",
+      "cxx",
+      "h",
+      "hh",
+      "hpp",
+      "hxx",
+      "inl",
+      "ipp",
+      "tpp"
+    ],
+    "cpp_standard": "unknown",
+    "exclude": [],
+    "gtest_paths": [
+      "gtest.cpp",
+      "mock.cpp"
+    ],
+    "rules": {
+      "bug.branch-clone": {
+        "blocking": false
+      },
+      "bug.chained-comparison": {
+        "blocking": false
+      },
+      "bug.empty-catch": {
+        "blocking": false
+      },
+      "errors.failure-as-success": {
+        "blocking": false
+      },
+      "errors.ignored-result": {
+        "blocking": false
+      },
+      "errors.lossy-conversion": {
+        "blocking": false
+      },
+      "errors.mixed-domain-channels": {
+        "blocking": false
+      },
+      "simplify.redundant-return": {
+        "blocking": false
+      },
+      "slop.placeholder-success": {
+        "blocking": false
+      },
+      "tests.trivial-assertion": {
+        "blocking": false
+      }
+    },
+    "models": {
+      "functions": [
+        {
+          "name": "io::status",
+          "parameter_types": [
+            "Path const&"
+          ],
+          "result_type": "int",
+          "contract": "status",
+          "success": 0
+        },
+        {
+          "name": "io::ready",
+          "parameter_types": [
+            "Path const&"
+          ],
+          "result_type": "bool",
+          "contract": "status",
+          "success": 1
+        },
+        {
+          "name": "run",
+          "parameter_types": [
+            "Path const&"
+          ],
+          "result_type": "int",
+          "contract": "status",
+          "success": 0
+        },
+        {
+          "name": "run",
+          "parameter_types": [
+            "Path const&",
+            "bool"
+          ],
+          "result_type": "int",
+          "contract": "status",
+          "success": 0
+        },
+        {
+          "name": "run",
+          "parameter_types": [
+            "Path const&",
+            "bool",
+            "bool"
+          ],
+          "result_type": "bool",
+          "contract": "status",
+          "success": 1
+        },
+        {
+          "name": "io::log",
+          "parameter_types": [],
+          "result_type": "void",
+          "contract": "logging"
+        }
+      ],
+      "domain_exceptions": [
+        "::DomainError",
+        "Missing"
+      ],
+      "exception_boundaries": [
+        "allowed"
+      ]
+    }
+  },
+  "coverage": {
+    "complete": true,
+    "scope": "project",
+    "empty_scope": false,
+    "eligible_files": 3,
+    "analyzed_files": 3,
+    "partial_files": 0,
+    "skipped_files": 0,
+    "eligible_bytes": 1890,
+    "analyzed_bytes": 1890,
+    "partial_bytes": 0,
+    "skipped_bytes": 0,
+    "excluded_files_or_directories": 0,
+    "excluded": [],
+    "issues": [],
+    "stages": {
+      "raw_parse": 3,
+      "preprocessing": 3,
+      "project_index": 0,
+      "git": 0
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "tests.trivial-assertion",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "gtest.cpp",
+      "range": {
+        "start_byte": 27,
+        "end_byte": 44,
+        "start": {
+          "line": 2,
+          "column": 5
+        },
+        "end": {
+          "line": 2,
+          "column": 22
+        }
+      },
+      "message": "This GoogleTest assertion has a constant passing condition.",
+      "evidence": [
+        "The assertion uses a passing Boolean literal or a supported constant equality."
+      ],
+      "related_locations": [],
+      "suggestion": "Check an observable result against an independent expectation.",
+      "legitimate_if": "The test intentionally exercises setup or checks only that the code reaches this statement.",
+      "fingerprint": "ce5f1309207c9d2a725af94a8afb46f9728c3b18e8c7ee22d0f17ddf318e3abb"
+    },
+    {
+      "rule_id": "bug.branch-clone",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "main.cpp",
+      "range": {
+        "start_byte": 62,
+        "end_byte": 89,
+        "start": {
+          "line": 6,
+          "column": 5
+        },
+        "end": {
+          "line": 6,
+          "column": 32
+        }
+      },
+      "message": "The explicit if and else bodies have identical syntax.",
+      "evidence": [
+        "Both branch bodies have the same syntax and token spelling."
+      ],
+      "related_locations": [
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 69,
+            "end_byte": 76,
+            "start": {
+              "line": 6,
+              "column": 12
+            },
+            "end": {
+              "line": 6,
+              "column": 19
+            }
+          }
+        },
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 82,
+            "end_byte": 89,
+            "start": {
+              "line": 6,
+              "column": 25
+            },
+            "end": {
+              "line": 6,
+              "column": 32
+            }
+          }
+        }
+      ],
+      "suggestion": "Check whether each branch performs the intended work. Preserve any effects of evaluating the condition.",
+      "legitimate_if": "The two cases are intentionally spelled out separately.",
+      "fingerprint": "a14604cc920592ec7da52ba1b2e82391e96eb45f515936525a6644f2facf3436"
+    },
+    {
+      "rule_id": "bug.empty-catch",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "main.cpp",
+      "range": {
+        "start_byte": 136,
+        "end_byte": 150,
+        "start": {
+          "line": 10,
+          "column": 21
+        },
+        "end": {
+          "line": 10,
+          "column": 35
+        }
+      },
+      "message": "The catch body is empty.",
+      "evidence": [
+        "The catch clause contains an empty compound statement."
+      ],
+      "related_locations": [
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 148,
+            "end_byte": 150,
+            "start": {
+              "line": 10,
+              "column": 33
+            },
+            "end": {
+              "line": 10,
+              "column": 35
+            }
+          }
+        }
+      ],
+      "suggestion": "Handle or propagate the exception, or document why ignoring it is appropriate.",
+      "legitimate_if": "This boundary deliberately absorbs the exception.",
+      "fingerprint": "db878085a76a73a3d424655f57c791b6f643e5e6c46dcf01d75cce80f1464aa0"
+    },
+    {
+      "rule_id": "bug.chained-comparison",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "main.cpp",
+      "range": {
+        "start_byte": 201,
+        "end_byte": 210,
+        "start": {
+          "line": 14,
+          "column": 12
+        },
+        "end": {
+          "line": 14,
+          "column": 21
+        }
+      },
+      "message": "The result of a relational comparison is the left operand of another comparison.",
+      "evidence": [
+        "Two relational operators are nested on the left without explicit parentheses."
+      ],
+      "related_locations": [
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 201,
+            "end_byte": 206,
+            "start": {
+              "line": 14,
+              "column": 12
+            },
+            "end": {
+              "line": 14,
+              "column": 17
+            }
+          }
+        }
+      ],
+      "suggestion": "If this is a range test, express the two comparisons explicitly and preserve any operand effects.",
+      "legitimate_if": "The comparison result is intentionally compared again, or the operators have domain-specific semantics.",
+      "fingerprint": "710958f055832000bdcb886c4d3d7565b4542e1c78a7a56dd62dbeff6cf973eb"
+    },
+    {
+      "rule_id": "simplify.redundant-return",
+      "rule_version": 1,
+      "severity": "info",
+      "confidence": "high",
+      "blocking": false,
+      "path": "main.cpp",
+      "range": {
+        "start_byte": 256,
+        "end_byte": 263,
+        "start": {
+          "line": 19,
+          "column": 5
+        },
+        "end": {
+          "line": 19,
+          "column": 12
+        }
+      },
+      "message": "The last statement of this void function is a bare return.",
+      "evidence": [
+        "The return is a direct final statement of an explicitly void function body."
+      ],
+      "related_locations": [],
+      "suggestion": "Consider letting control reach the end of the body.",
+      "legitimate_if": "The explicit return marks the intended end of the function.",
+      "fingerprint": "2daad254297bdd28b41f57ed835fa4d3a0d9d6f27d56fa9edefc6cc4881226fd"
+    },
+    {
+      "rule_id": "errors.lossy-conversion",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "main.cpp",
+      "range": {
+        "start_byte": 423,
+        "end_byte": 443,
+        "start": {
+          "line": 25,
+          "column": 18
+        },
+        "end": {
+          "line": 25,
+          "column": 38
+        }
+      },
+      "message": "This failure branch drops the typed error from the return contract.",
+      "evidence": [
+        "The selected overload io::open(Path const&, int) returns std::expected<Value, Error>.",
+        "The guard tests the failure state of the bound expected result.",
+        "The enclosing function returns std::optional<Value>.",
+        "The return constructs an empty optional."
+      ],
+      "related_locations": [
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 385,
+            "end_byte": 391,
+            "start": {
+              "line": 24,
+              "column": 10
+            },
+            "end": {
+              "line": 24,
+              "column": 16
+            }
+          },
+          "role": "binding"
+        },
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 413,
+            "end_byte": 422,
+            "start": {
+              "line": 25,
+              "column": 8
+            },
+            "end": {
+              "line": 25,
+              "column": 17
+            }
+          },
+          "role": "failure_guard"
+        },
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 394,
+            "end_byte": 404,
+            "start": {
+              "line": 24,
+              "column": 19
+            },
+            "end": {
+              "line": 24,
+              "column": 29
+            }
+          },
+          "role": "macro_invocation"
+        },
+        {
+          "path": "api.hpp",
+          "range": {
+            "start_byte": 981,
+            "end_byte": 992,
+            "start": {
+              "line": 42,
+              "column": 17
+            },
+            "end": {
+              "line": 42,
+              "column": 28
+            }
+          },
+          "role": "macro_replacement"
+        },
+        {
+          "path": "api.hpp",
+          "range": {
+            "start_byte": 619,
+            "end_byte": 674,
+            "start": {
+              "line": 29,
+              "column": 1
+            },
+            "end": {
+              "line": 29,
+              "column": 56
+            }
+          },
+          "role": "selected_declaration"
+        }
+      ],
+      "suggestion": "Check whether callers need the typed error or whether this boundary deliberately translates it.",
+      "legitimate_if": "This boundary intentionally maps failures to absence or a generic status.",
+      "fingerprint": "379d6df45326c8cb2eb656e846917bb461f84e3c60b1c9255ff9979748f82096"
+    },
+    {
+      "rule_id": "errors.failure-as-success",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "main.cpp",
+      "range": {
+        "start_byte": 565,
+        "end_byte": 574,
+        "start": {
+          "line": 34,
+          "column": 9
+        },
+        "end": {
+          "line": 34,
+          "column": 18
+        }
+      },
+      "message": "This explicit failure path returns a success value.",
+      "evidence": [
+        "The catch handler logs through a configured logging function before returning success.",
+        "The return produces success under the int contract."
+      ],
+      "related_locations": [
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 528,
+            "end_byte": 533,
+            "start": {
+              "line": 32,
+              "column": 13
+            },
+            "end": {
+              "line": 32,
+              "column": 18
+            }
+          },
+          "role": "catch_handler"
+        },
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 544,
+            "end_byte": 555,
+            "start": {
+              "line": 33,
+              "column": 9
+            },
+            "end": {
+              "line": 33,
+              "column": 20
+            }
+          },
+          "role": "logging_call"
+        },
+        {
+          "path": "api.hpp",
+          "range": {
+            "start_byte": 934,
+            "end_byte": 945,
+            "start": {
+              "line": 38,
+              "column": 1
+            },
+            "end": {
+              "line": 38,
+              "column": 12
+            }
+          },
+          "role": "selected_declaration"
+        }
+      ],
+      "suggestion": "Propagate the failure or make successful recovery visible.",
+      "legitimate_if": "The caller-facing contract deliberately treats this path as successful.",
+      "fingerprint": "a26802464a516ee0f716f3be530d707eee29eeaa926bd443884a2f6dc9bb7a2f"
+    },
+    {
+      "rule_id": "errors.mixed-domain-channels",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "main.cpp",
+      "range": {
+        "start_byte": 671,
+        "end_byte": 691,
+        "start": {
+          "line": 40,
+          "column": 12
+        },
+        "end": {
+          "line": 40,
+          "column": 32
+        }
+      },
+      "message": "This function reports domain failures through both an escaping throw and an error return.",
+      "evidence": [
+        "The throw constructs the configured domain exception DomainError.",
+        "A separate return signals failure under the std::expected<Value, Error> contract."
+      ],
+      "related_locations": [
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 696,
+            "end_byte": 728,
+            "start": {
+              "line": 41,
+              "column": 5
+            },
+            "end": {
+              "line": 41,
+              "column": 37
+            }
+          },
+          "role": "error_return"
+        }
+      ],
+      "suggestion": "Check whether callers are expected to handle both channels.",
+      "legitimate_if": "This boundary documents and supports both failure channels.",
+      "fingerprint": "c7b3daa376dd96e37be51fee12316812bac9519bd6d223c5dbdeb0225f51a8ec"
+    },
+    {
+      "rule_id": "errors.ignored-result",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "main.cpp",
+      "range": {
+        "start_byte": 769,
+        "end_byte": 785,
+        "start": {
+          "line": 45,
+          "column": 5
+        },
+        "end": {
+          "line": 45,
+          "column": 21
+        }
+      },
+      "message": "The selected call returns a result that is discarded or overwritten before an explicit use.",
+      "evidence": [
+        "The selected overload io::number(Path const&) returns int.",
+        "A visible redeclaration marks the selected function [[nodiscard]].",
+        "The call is used as a standalone expression statement."
+      ],
+      "related_locations": [
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 769,
+            "end_byte": 785,
+            "start": {
+              "line": 45,
+              "column": 5
+            },
+            "end": {
+              "line": 45,
+              "column": 21
+            }
+          },
+          "role": "call"
+        },
+        {
+          "path": "api.hpp",
+          "range": {
+            "start_byte": 812,
+            "end_byte": 850,
+            "start": {
+              "line": 35,
+              "column": 1
+            },
+            "end": {
+              "line": 35,
+              "column": 39
+            }
+          },
+          "role": "selected_declaration"
+        },
+        {
+          "path": "api.hpp",
+          "range": {
+            "start_byte": 812,
+            "end_byte": 825,
+            "start": {
+              "line": 35,
+              "column": 1
+            },
+            "end": {
+              "line": 35,
+              "column": 14
+            }
+          },
+          "role": "nodiscard_attribute"
+        }
+      ],
+      "suggestion": "Inspect the result or document an intentional discard.",
+      "legitimate_if": "The caller deliberately needs only the operation's effects.",
+      "fingerprint": "1f2f29e064bd8fb789eb0437bfc05f871c370d5511cbf586120d9bceb0666dda"
+    },
+    {
+      "rule_id": "slop.placeholder-success",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "main.cpp",
+      "range": {
+        "start_byte": 834,
+        "end_byte": 846,
+        "start": {
+          "line": 50,
+          "column": 5
+        },
+        "end": {
+          "line": 50,
+          "column": 17
+        }
+      },
+      "message": "This explicitly marked stub returns an unconditional success value.",
+      "evidence": [
+        "A standalone comment explicitly marks this implementation as unfinished.",
+        "The entire executable body returns a success value of type bool."
+      ],
+      "related_locations": [
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 811,
+            "end_byte": 829,
+            "start": {
+              "line": 49,
+              "column": 5
+            },
+            "end": {
+              "line": 49,
+              "column": 23
+            }
+          },
+          "role": "stub_marker"
+        }
+      ],
+      "suggestion": "Implement the marked operation or make its unavailable state visible to callers.",
+      "legitimate_if": "This body is a deliberate test double, example, or no-op.",
+      "fingerprint": "5b634d0b1b87e861528c42e974d3d0d072918fff4629ace7f3ae8e05af5b0c28"
+    }
+  ],
+  "suppressions": [],
+  "errors": [],
+  "summary": {
+    "findings": 10,
+    "blocking_findings": 0,
+    "suppressed_findings": 0,
+    "stale_suppressions": 0,
+    "skip_reasons": {},
+    "exit_code": 0
+  }
+}

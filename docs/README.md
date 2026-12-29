@@ -1,6 +1,6 @@
 # slopjeger documentation
 
-[Repository](../README.md) · [Current evidence](validation/M1b.md) · [Roadmap](plans/roadmap.md)
+[Repository](../README.md) · [Current evidence](validation/M1c.md) · [Roadmap](plans/roadmap.md)
 
 Start with the [product scope](product.md). The [foundation plan](plans/foundation.md) and [project plan](plans/project.md) define the 18 pilot checks. The larger catalogs contain proposals. Only the evidence reports describe delivered functionality.
 
@@ -24,6 +24,7 @@ Start with the [product scope](product.md). The [foundation plan](plans/foundati
 - [Syntax preview rules](rules/syntax-preview.md)
 - [C++ and structural catalog](rules/catalog.md) and [graph checks](rules/graph-checks.md)
 - [Error channels](rules/contracts.md) and [worked diagnostics](rules/error-checks.md)
+- [Placeholder success](rules/placeholder-success.md)
 - [Clone matching and false completeness](rules/clones.md)
 - [Architecture proposals](rules/architecture.md) and [AI-slop proposals](rules/ai-slop.md)
 - [Experiments and prioritization](plans/experiments.md) and [longer-term research](plans/research.md)
@@ -31,6 +32,7 @@ Start with the [product scope](product.md). The [foundation plan](plans/foundati
 ## Verifying results
 
 - [M1b preprocessing, lookup, models and lossy conversion](validation/M1b.md)
+- [M1c local foundation and validation](validation/M1c.md)
 - [Test requirements](validation/testing.md) and [future regression matrix](validation/regressions.md)
 - [M0 calibration](validation/calibration.md) and [DeepSeek review setup](review.md)
 - [Competitor comparison](validation/comparison.md)

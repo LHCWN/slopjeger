@@ -86,11 +86,17 @@ impl Frontend {
 #[serde(default, deny_unknown_fields)]
 struct Models {
     functions: Vec<FunctionModel>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    domain_exceptions: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    exception_boundaries: Vec<String>,
 }
 
 impl Models {
     fn is_empty(&self) -> bool {
         self.functions.is_empty()
+            && self.domain_exceptions.is_empty()
+            && self.exception_boundaries.is_empty()
     }
 }
 
@@ -100,14 +106,16 @@ struct FunctionModel {
     name: String,
     parameter_types: Vec<String>,
     result_type: String,
-    contract: StatusContract,
-    success: i32,
+    contract: FunctionContract,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    success: Option<i32>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum StatusContract {
+enum FunctionContract {
     Status,
+    Logging,
 }
 
 #[derive(Debug, Deserialize)]
@@ -273,19 +281,34 @@ impl Settings {
             .collect::<Vec<_>>();
         let context = Context::new(&paths, &frontend.defines)
             .map_err(|error| format!("frontend configuration: {error}"))?;
-        let registry = Registry::new(config.models.functions.iter().map(|model| {
-            (
-                Signature {
-                    name: model.name.clone(),
-                    parameters: model.parameter_types.clone(),
-                    result: model.result_type.clone(),
-                },
-                Contract::Status {
-                    success: model.success,
-                },
-            )
-        }))
-        .map_err(|error| format!("invalid models.functions entry: {error:?}"))?;
+        let models = &config.models;
+        let entries = models
+            .functions
+            .iter()
+            .map(|model| {
+                let contract = match (&model.contract, model.success) {
+                    (FunctionContract::Status, Some(success)) => Contract::Status { success },
+                    (FunctionContract::Logging, None) => Contract::Logging,
+                    _ => {
+                        return Err(format!(
+                        "models.functions entry {:?} requires success only for a status contract",
+                        model.name
+                    ))
+                    }
+                };
+                Ok((
+                    Signature {
+                        name: model.name.clone(),
+                        parameters: model.parameter_types.clone(),
+                        result: model.result_type.clone(),
+                    },
+                    contract,
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let registry = Registry::new(entries)
+            .map_err(|error| format!("invalid models.functions entry: {error:?}"))?
+            .with_exceptions(&models.domain_exceptions, &models.exception_boundaries)?;
         Ok(Self {
             active: ActiveConfig {
                 profile,

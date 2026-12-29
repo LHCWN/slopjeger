@@ -31,6 +31,7 @@ pub struct Declaration {
 pub struct SelectedCall {
     pub origin: Origin,
     pub declaration: Declaration,
+    pub nodiscard: Option<Origin>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +68,13 @@ struct WrittenDeclaration<'tree> {
     item: Node<'tree>,
     function: Node<'tree>,
     parameters: Vec<Node<'tree>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CallScope {
+    Qualified,
+    AllowUnqualifiedNullary,
+    AbsoluteNullary,
 }
 
 impl<'a> Lookup<'a> {
@@ -107,6 +115,96 @@ impl<'a> Lookup<'a> {
 
     pub(crate) fn function_result(&self, function: Node<'_>) -> Result<String> {
         self.scopes().result_type(function, &[])
+    }
+
+    pub(crate) fn function_name(&self, function: Node<'_>) -> Result<&'a str> {
+        let (declarator, _) = function_declarator(function)?;
+        identifier(field(declarator, "declarator")?, self.unit.text())
+    }
+
+    /// The outer statement and the use are connected by branches with no
+    /// intervening local declarations.
+    pub(crate) fn resolve_local_record(
+        &self,
+        body: Node<'_>,
+        statement: Node<'_>,
+        ty: Node<'_>,
+        empty_only: bool,
+    ) -> Result<String> {
+        let scopes = self.scopes();
+        let name = Name::parse(ty, scopes.source)?;
+        self.with_local_scope(body, |local| {
+            local.visible(&name, &[], statement.start_byte())
+        })?;
+        scopes.record(ty, &[], empty_only)
+    }
+
+    pub(crate) fn resolves_standard_unexpected(
+        &self,
+        body: Node<'_>,
+        statement: Node<'_>,
+        name: Node<'_>,
+    ) -> Result<bool> {
+        let scopes = self.scopes();
+        let mut last = name;
+        while last.kind() == "qualified_identifier" {
+            last = field(last, "name")?;
+        }
+        let template_id = matches!(last.kind(), "template_type" | "template_function");
+        let identifier_node = if template_id {
+            field(last, "name")?
+        } else {
+            last
+        };
+        if identifier(identifier_node, scopes.source) != Ok("unexpected") {
+            return Ok(false);
+        }
+        let (mut parsed, _) = Name::split(name, scopes.source)?;
+        if parsed.parts != ["std"] {
+            return Ok(false);
+        }
+        if template_id {
+            let arguments = children(field(last, "arguments")?);
+            if !matches!(arguments.as_slice(), [argument] if argument.kind() == "type_descriptor") {
+                return Err(Unresolved::UnsupportedCandidate);
+            }
+        }
+        parsed.parts.push("unexpected");
+        self.with_local_scope(body, |local| {
+            local.visible(&parsed, &[], statement.start_byte())
+        })?;
+        let candidates = scopes.find(&["std"], "unexpected", name.start_byte())?;
+        let mut definitions = 0;
+        for item in candidates {
+            let declaration = if item.kind() == "template_declaration" {
+                *children(item)
+                    .last()
+                    .ok_or(Unresolved::UnsupportedCandidate)?
+            } else {
+                item
+            };
+            if declaration.has_error() {
+                return Err(Unresolved::UnsupportedCandidate);
+            }
+            if matches!(declaration.kind(), "class_specifier" | "struct_specifier") {
+                let [parameter]: [Node<'_>; 1] = children(field(item, "parameters")?)
+                    .try_into()
+                    .map_err(|_| Unresolved::UnsupportedCandidate)?;
+                if item.kind() != "template_declaration"
+                    || parameter.kind() != "type_parameter_declaration"
+                    || identifier(field(declaration, "name")?, scopes.source)? != "unexpected"
+                {
+                    return Err(Unresolved::UnsupportedCandidate);
+                }
+                definitions += usize::from(declaration.child_by_field_name("body").is_some());
+            } else if !unexpected_deduction_guide(declaration, scopes.source)? {
+                return Err(Unresolved::UnsupportedCandidate);
+            }
+        }
+        if definitions != 1 {
+            return Err(Unresolved::UnsupportedCandidate);
+        }
+        Ok(true)
     }
 
     pub(crate) fn function_signature(
@@ -182,18 +280,49 @@ impl<'a> Lookup<'a> {
     }
 
     pub(crate) fn resolve_call_node(&self, call: Node<'_>) -> Result<SelectedCall> {
+        self.resolve(call, CallScope::Qualified)
+    }
+
+    pub(crate) fn resolve_discarded_call(&self, call: Node<'_>) -> Result<SelectedCall> {
+        self.resolve(call, CallScope::AllowUnqualifiedNullary)
+    }
+
+    pub(crate) fn resolve_absolute_nullary(&self, call: Node<'_>) -> Result<SelectedCall> {
+        self.resolve(call, CallScope::AbsoluteNullary)
+    }
+
+    pub(crate) fn absolute_nullary_name(&self, call: Node<'_>) -> Option<String> {
+        if call.kind() != "call_expression" || !children(field(call, "arguments").ok()?).is_empty()
+        {
+            return None;
+        }
+        let callee = Name::parse(field(call, "function").ok()?, self.unit.text()).ok()?;
+        callee.absolute.then(|| callee.parts.join("::"))
+    }
+
+    fn resolve(&self, call: Node<'_>, scope: CallScope) -> Result<SelectedCall> {
         if call.kind() != "call_expression" || call.has_error() {
             return Err(Unresolved::UnsupportedSyntax);
         }
 
         let source = self.unit.text();
         let callee = Name::parse(field(call, "function")?, source)?;
-        if callee.parts.len() < 2 && !callee.absolute {
+        let args = children(field(call, "arguments")?);
+        let qualified = callee.parts.len() >= 2 || callee.absolute;
+        // A nullary call cannot have argument-dependent candidates. Ordinary
+        // lookup still has to rule out local shadows and using declarations.
+        if !(qualified || scope == CallScope::AllowUnqualifiedNullary && args.is_empty()) {
             return Err(Unresolved::UnsupportedSyntax);
         }
-        let args = children(field(call, "arguments")?);
         let scopes = self.scopes();
-        let arguments = self.argument_types(call, &callee, &args, &scopes)?;
+        let arguments = if scope == CallScope::AbsoluteNullary {
+            if !callee.absolute || !args.is_empty() {
+                return Err(Unresolved::UnsupportedSyntax);
+            }
+            Vec::new()
+        } else {
+            self.argument_types(call, &callee, &args, &scopes)?
+        };
 
         let (name, namespace) = callee
             .parts
@@ -289,18 +418,24 @@ impl<'a> Lookup<'a> {
                     },
                     origin,
                 },
+                overload.declarations.iter().find_map(|(item, _)| {
+                    let attribute = children(*item)
+                        .into_iter()
+                        .find_map(|node| nodiscard(node, source))?;
+                    self.unit.origin(attribute.byte_range())
+                }),
             ));
         }
 
         if candidates.is_empty() {
             return Err(Unresolved::NoCandidate);
         }
-        if !matches!(candidates.as_slice(), [(true, _)]) {
+        if !matches!(candidates.as_slice(), [(true, _, _)]) {
             return Err(Unresolved::Candidates(
-                candidates.into_iter().map(|(_, decl)| decl).collect(),
+                candidates.into_iter().map(|(_, decl, _)| decl).collect(),
             ));
         }
-        let (_, declaration) = candidates.remove(0);
+        let (_, declaration, nodiscard) = candidates.remove(0);
         let origin = self
             .unit
             .origin(call.byte_range())
@@ -308,6 +443,7 @@ impl<'a> Lookup<'a> {
         Ok(SelectedCall {
             origin,
             declaration,
+            nodiscard,
         })
     }
 
@@ -319,47 +455,101 @@ impl<'a> Lookup<'a> {
         scopes: &Scopes<'_, '_>,
     ) -> Result<Vec<Type>> {
         let (statement, body) = enclosing_statement(call)?;
+        let args = args
+            .iter()
+            .map(|arg| identifier(*arg, scopes.source).map_err(|_| Unresolved::UnknownArgument))
+            .collect::<Result<Vec<_>>>()?;
+        self.with_local_scope(body, |local| {
+            local.visible(callee, &args, statement.start_byte())?;
+            args.into_iter()
+                .map(|arg| {
+                    let site = local
+                        .parameters
+                        .get(arg)
+                        .ok_or(Unresolved::UnknownArgument)?;
+                    let parameter = site.node(self.tree.root_node())?;
+                    scopes
+                        .parameter_type(parameter, &[])
+                        .map_err(|_| Unresolved::UnknownArgument)
+                })
+                .collect()
+        })
+    }
+
+    fn with_local_scope<T>(
+        &self,
+        body: Node<'_>,
+        check: impl FnOnce(&LocalScope<'a>) -> Result<T>,
+    ) -> Result<T> {
         use std::collections::btree_map::Entry;
         let mut locals = self.locals.lock().expect("local scope cache");
         let local = match locals.entry(body.start_byte()) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => entry.insert(LocalScope::new(body, self.unit.text())?),
         };
-        let before = statement.start_byte();
-        let args = args
-            .iter()
-            .map(|arg| identifier(*arg, scopes.source).map_err(|_| Unresolved::UnknownArgument))
-            .collect::<Result<Vec<_>>>()?;
-        if let Some((offset, reason)) = &local.barrier {
-            if *offset <= before {
-                return Err(reason.clone());
-            }
-        }
-        let qualifier = (!callee.absolute).then(|| callee.parts[0]);
-        if args.iter().copied().chain(qualifier).any(|name| {
-            local
-                .declarations
-                .get(name)
-                .is_some_and(|offset| *offset <= before)
-        }) {
-            return Err(Unresolved::UnknownArgument);
-        }
-        if qualifier.is_some_and(|name| local.parameters.contains_key(name)) {
-            return Err(Unresolved::UnsupportedSyntax);
-        }
-        args.into_iter()
-            .map(|arg| {
-                let site = local
-                    .parameters
-                    .get(arg)
-                    .ok_or(Unresolved::UnknownArgument)?;
-                let parameter = site.node(self.tree.root_node())?;
-                scopes
-                    .parameter_type(parameter, &[])
-                    .map_err(|_| Unresolved::UnknownArgument)
-            })
-            .collect()
+        check(local)
     }
+}
+
+fn unexpected_deduction_guide(declaration: Node<'_>, source: &str) -> Result<bool> {
+    // A deduction guide has no leading return type. A conflicting
+    // function with a trailing return type is still a different binding.
+    if declaration.kind() != "declaration" || declaration.child_by_field_name("type").is_some() {
+        return Ok(false);
+    }
+    let function = scope::one_declarator(declaration)?;
+    if function.kind() != "function_declarator"
+        || identifier(field(function, "declarator")?, source)? != "unexpected"
+    {
+        return Ok(false);
+    }
+    let trailing = children(function)
+        .into_iter()
+        .find(|child| child.kind() == "trailing_return_type")
+        .ok_or(Unresolved::UnsupportedCandidate)?;
+    let [target]: [Node<'_>; 1] = children(trailing)
+        .try_into()
+        .map_err(|_| Unresolved::UnsupportedCandidate)?;
+    let (path, template) = Name::split(field(target, "type")?, source)?;
+    let names_standard_template = path.parts == ["std"] || path.parts.is_empty() && !path.absolute;
+    if !names_standard_template
+        || template.kind() != "template_type"
+        || identifier(field(template, "name")?, source)? != "unexpected"
+    {
+        return Ok(false);
+    }
+    let arguments = children(field(template, "arguments")?);
+    Ok(matches!(arguments.as_slice(), [argument] if argument.kind() == "type_descriptor"))
+}
+
+fn nodiscard<'tree>(node: Node<'tree>, source: &str) -> Option<Node<'tree>> {
+    if node.kind() != "attribute_declaration" {
+        return None;
+    }
+    let attributes = children(node);
+    (attributes.iter().all(|attr| attr.kind() == "attribute")
+        && attributes
+            .iter()
+            .any(|&attr| standard_attribute_name(attr, source) == Some("nodiscard")))
+    .then_some(node)
+}
+
+fn type_neutral_attributes(node: Node<'_>, source: &str) -> bool {
+    nodiscard(node, source).is_some()
+        || children(node).into_iter().all(|attr| {
+            matches!(
+                standard_attribute_name(attr, source),
+                Some("maybe_unused" | "deprecated")
+            )
+        })
+}
+
+fn standard_attribute_name<'s>(attribute: Node<'_>, source: &'s str) -> Option<&'s str> {
+    if attribute.kind() != "attribute" || attribute.child_by_field_name("prefix").is_some() {
+        return None;
+    }
+    let name = field(attribute, "name").ok()?;
+    Some(&source[name.byte_range()])
 }
 
 pub(crate) fn spells_standard_nullopt(expression: Node<'_>, source: &str) -> bool {
@@ -440,6 +630,26 @@ struct LocalScope<'s> {
 }
 
 impl<'s> LocalScope<'s> {
+    fn visible(&self, callee: &Name<'_>, args: &[&str], before: usize) -> Result<()> {
+        if let Some((offset, reason)) = &self.barrier {
+            if *offset <= before {
+                return Err(reason.clone());
+            }
+        }
+        let qualifier = (!callee.absolute).then(|| callee.parts[0]);
+        if args.iter().copied().chain(qualifier).any(|name| {
+            self.declarations
+                .get(name)
+                .is_some_and(|offset| *offset <= before)
+        }) {
+            return Err(Unresolved::UnknownArgument);
+        }
+        if qualifier.is_some_and(|name| self.parameters.contains_key(name)) {
+            return Err(Unresolved::UnsupportedSyntax);
+        }
+        Ok(())
+    }
+
     fn new(body: Node<'_>, source: &'s str) -> Result<Self> {
         let function = body.parent().ok_or(Unresolved::UnsupportedSyntax)?;
         if function.kind() != "function_definition"

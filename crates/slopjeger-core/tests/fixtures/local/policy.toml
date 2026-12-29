@@ -1,0 +1,47 @@
+[scan]
+gtest_paths = ["gtest.cpp", "mock.cpp"]
+
+[models]
+domain_exceptions = ["::DomainError", "Missing"]
+exception_boundaries = ["allowed"]
+
+[[models.functions]]
+name = "io::status"
+parameter_types = ["Path const&"]
+result_type = "int"
+contract = "status"
+success = 0
+
+[[models.functions]]
+name = "io::ready"
+parameter_types = ["Path const&"]
+result_type = "bool"
+contract = "status"
+success = 1
+
+[[models.functions]]
+name = "run"
+parameter_types = ["Path const&"]
+result_type = "int"
+contract = "status"
+success = 0
+
+[[models.functions]]
+name = "run"
+parameter_types = ["Path const&", "bool"]
+result_type = "int"
+contract = "status"
+success = 0
+
+[[models.functions]]
+name = "run"
+parameter_types = ["Path const&", "bool", "bool"]
+result_type = "bool"
+contract = "status"
+success = 1
+
+[[models.functions]]
+name = "io::log"
+parameter_types = []
+result_type = "void"
+contract = "logging"
