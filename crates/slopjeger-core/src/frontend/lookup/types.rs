@@ -82,7 +82,7 @@ fn object_type<'tree>(
             "attribute_declaration"
                 if !parameter && super::type_neutral_attributes(child, source) => {}
             "storage_class_specifier"
-                if matches!(&source[child.byte_range()], "extern" | "static") => {}
+                if matches!(&source[child.byte_range()], "extern" | "static" | "inline") => {}
             _ => return Err(Unresolved::UnsupportedSyntax),
         }
     }
@@ -173,6 +173,16 @@ impl<'tree, 's> Scopes<'tree, 's> {
         scope: &[&'s str],
         empty_only: bool,
     ) -> Result<String> {
+        self.record_site(node, scope, empty_only)
+            .map(|(name, _)| name)
+    }
+
+    pub(super) fn record_site(
+        &self,
+        node: Node<'tree>,
+        scope: &[&'s str],
+        empty_only: bool,
+    ) -> Result<(String, Node<'tree>)> {
         let name = Name::parse(node, self.source)?;
         let path = self.qualify(name, scope, node.start_byte())?;
         let (last, namespace) = path.split_last().ok_or(Unresolved::UnsupportedCandidate)?;
@@ -189,7 +199,7 @@ impl<'tree, 's> Scopes<'tree, 's> {
                 return Err(Unresolved::UnsupportedCandidate);
             }
         }
-        Ok(path.join("::"))
+        Ok((path.join("::"), *record))
     }
 
     pub fn result_type(&self, item: Node<'tree>, scope: &[&'s str]) -> Result<String> {

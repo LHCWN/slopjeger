@@ -15,11 +15,13 @@ slopjeger check .
 slopjeger check src/storage --format json
 slopjeger check . --only bug.branch-clone,bug.empty-catch
 slopjeger check . --only errors.lossy-conversion --format json
+slopjeger check . --only architecture.forbidden-dependency,slop.duplicate-body --format json
+slopjeger conventions . --format json
 slopjeger rules
 slopjeger explain tests.trivial-assertion
 ```
 
-Use `--workers` to change parser parallelism. The JSON report uses the same ordering at every worker count. The [syntax report](validation/M1a.md) and [lossy-conversion report](validation/M1b.md) include outside-checkout reproductions.
+Use `--workers` to change parser parallelism. The JSON report uses the same ordering at every worker count. Use `conventions` to review configured error families and their peer counts. It reads the worktree and project policy. Outside-checkout reproductions are available for each stage. [Syntax preview](validation/M1a.md) · [Local semantics](validation/M1b.md) · [Project checks](validation/M2.md)
 
 ## Planned project and review workflows
 
@@ -32,8 +34,6 @@ slopjeger check . --diff origin/main --format sarif
 slopjeger baseline write . --output .slopjeger-baseline.json
 slopjeger check . --baseline .slopjeger-baseline.json
 
-# Optional convention discovery, read-only unless file output requested (M2):
-slopjeger conventions . --format json
 ```
 
 The examples use the final executable name. Normal scan checks the supplied worktree. Diff scan compares an explicit revision with the current worktree, including eligible untracked files; semantics are specified in [git history, baselines and caching](architecture/changes.md). CI should gate only validated high-confidence findings or explicit policies, not speculative design observations.

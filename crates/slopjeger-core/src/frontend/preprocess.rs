@@ -152,6 +152,7 @@ pub struct TranslationUnit {
     output: String,
     origins: Origins,
     sources: BTreeMap<Arc<Path>, Arc<str>>,
+    entry_conditionals: Vec<Range<usize>>,
 }
 
 impl TranslationUnit {
@@ -186,6 +187,20 @@ impl TranslationUnit {
 
     pub(crate) fn source(&self, path: &Path) -> Option<&str> {
         self.sources.get(path).map(AsRef::as_ref)
+    }
+
+    pub(crate) fn is_unconditional_entry_spelling(&self, bytes: Range<usize>) -> bool {
+        let Some(span) = self.origin(bytes).and_then(|origin| origin.spelling) else {
+            return false;
+        };
+        span.path.as_ref() == self.entry
+            && self
+                .entry_conditionals
+                .get(
+                    self.entry_conditionals
+                        .partition_point(|block| block.end <= span.bytes.start),
+                )
+                .is_none_or(|block| span.bytes.end <= block.start)
     }
 }
 
@@ -301,6 +316,7 @@ impl<'a> Preprocessor<'a> {
                 output: String::new(),
                 origins: Origins::default(),
                 sources,
+                entry_conditionals: Vec::new(),
             },
         };
         let at = SourceSpan {
@@ -516,11 +532,16 @@ impl Run<'_, '_> {
                 &file.span(offset..offset + 1),
             ));
         }
-        let mut branches = Vec::new();
+        let mut branches: Vec<Branch> = Vec::new();
         let mut lexer = Lexer::new(&file.text);
         let mut scratch = Vec::new();
         while let Some(line) = lexer.next_line(scratch) {
+            let entry_opening =
+                (depth == 0 && branches.len() == 1).then(|| branches[0].opening.bytes.start);
             self.line(&file, &line, &mut branches, depth)?;
+            if let Some(start) = entry_opening.filter(|_| branches.is_empty()) {
+                self.unit.entry_conditionals.push(start..line.span.end);
+            }
             scratch = line.tokens;
         }
         if let Some(branch) = branches.first() {

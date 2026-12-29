@@ -138,7 +138,7 @@ pub(crate) fn standard_contract(result: &str) -> Option<Contract> {
     }
 }
 
-fn qualified_name(name: &str) -> Option<&str> {
+pub(crate) fn qualified_name(name: &str) -> Option<&str> {
     let name = name.strip_prefix("::").unwrap_or(name);
     name.split("::")
         .all(crate::frontend::lookup::plain_identifier)

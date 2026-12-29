@@ -1,0 +1,358 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "mode": "conventions",
+  "config_digest": "fde1c52beacc534a540d21e0c5f76d48a999233f26feaac0ce741e816f444b74",
+  "active_config": {
+    "profile": "slop",
+    "fail_on": "warning",
+    "strict_coverage": false,
+    "max_file_bytes": 4000000,
+    "extensions": [
+      "c",
+      "cc",
+      "cpp",
+      "cxx",
+      "h",
+      "hh",
+      "hpp",
+      "hxx",
+      "inl",
+      "ipp",
+      "tpp"
+    ],
+    "cpp_standard": "unknown",
+    "exclude": [],
+    "gtest_paths": [],
+    "rules": {
+      "errors.inconsistent-strategy": {
+        "blocking": false
+      }
+    },
+    "models": {
+      "functions": [
+        {
+          "name": "legacy",
+          "parameter_types": [],
+          "result_type": "int",
+          "contract": "status",
+          "success": 0
+        },
+        {
+          "name": "outlier",
+          "parameter_types": [],
+          "result_type": "int",
+          "contract": "status",
+          "success": 0
+        },
+        {
+          "name": "adapter",
+          "parameter_types": [],
+          "result_type": "int",
+          "contract": "status",
+          "success": 0
+        }
+      ]
+    },
+    "errors": {
+      "families": [
+        {
+          "name": "storage",
+          "paths": [
+            "*.cpp"
+          ],
+          "operations": [
+            "first",
+            "second",
+            "third",
+            "fourth",
+            "fifth",
+            "legacy",
+            "outlier",
+            "unknown1",
+            "unknown2",
+            "unknown3",
+            "unknown4",
+            "adapter"
+          ],
+          "adapters": [
+            "adapter.cpp"
+          ]
+        }
+      ],
+      "min_peer_functions": 6,
+      "min_dominant_ratio": 0.8,
+      "min_known_ratio": 0.6
+    }
+  },
+  "coverage": {
+    "complete": true,
+    "scope": "project",
+    "empty_scope": false,
+    "eligible_files": 2,
+    "analyzed_files": 2,
+    "partial_files": 0,
+    "skipped_files": 0,
+    "eligible_bytes": 628,
+    "analyzed_bytes": 628,
+    "partial_bytes": 0,
+    "skipped_bytes": 0,
+    "excluded_files_or_directories": 0,
+    "excluded": [],
+    "issues": [],
+    "stages": {
+      "raw_parse": 1,
+      "preprocessing": 1,
+      "project_index": 1,
+      "git": 0
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "errors.inconsistent-strategy",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "medium",
+      "blocking": false,
+      "path": "operations.cpp",
+      "range": {
+        "start_byte": 406,
+        "end_byte": 418,
+        "start": {
+          "line": 10,
+          "column": 1
+        },
+        "end": {
+          "line": 10,
+          "column": 13
+        }
+      },
+      "message": "This operation uses a different result carrier from its configured peers.",
+      "evidence": [
+        "Family storage: legacy uses status.",
+        "5 of 6 known peers use expected; 6 of 10 peers have a known carrier."
+      ],
+      "related_locations": [
+        {
+          "path": "operations.cpp",
+          "range": {
+            "start_byte": 356,
+            "end_byte": 390,
+            "start": {
+              "line": 9,
+              "column": 1
+            },
+            "end": {
+              "line": 9,
+              "column": 35
+            }
+          },
+          "role": "convention_peer"
+        },
+        {
+          "path": "operations.cpp",
+          "range": {
+            "start_byte": 154,
+            "end_byte": 188,
+            "start": {
+              "line": 5,
+              "column": 1
+            },
+            "end": {
+              "line": 5,
+              "column": 35
+            }
+          },
+          "role": "convention_peer"
+        },
+        {
+          "path": "operations.cpp",
+          "range": {
+            "start_byte": 305,
+            "end_byte": 340,
+            "start": {
+              "line": 8,
+              "column": 1
+            },
+            "end": {
+              "line": 8,
+              "column": 36
+            }
+          },
+          "role": "convention_peer"
+        },
+        {
+          "path": "operations.cpp",
+          "range": {
+            "start_byte": 204,
+            "end_byte": 239,
+            "start": {
+              "line": 6,
+              "column": 1
+            },
+            "end": {
+              "line": 6,
+              "column": 36
+            }
+          },
+          "role": "convention_peer"
+        },
+        {
+          "path": "operations.cpp",
+          "range": {
+            "start_byte": 255,
+            "end_byte": 289,
+            "start": {
+              "line": 7,
+              "column": 1
+            },
+            "end": {
+              "line": 7,
+              "column": 35
+            }
+          },
+          "role": "convention_peer"
+        }
+      ],
+      "suggestion": "Review whether the operation should follow its peer convention.",
+      "legitimate_if": "This operation deliberately uses a different caller-facing contract.",
+      "fingerprint": "273e09084061b9053c10250ca5162b1e1277635a2765caa5a84af99cbc73621b"
+    },
+    {
+      "rule_id": "errors.inconsistent-strategy",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "medium",
+      "blocking": false,
+      "path": "operations.cpp",
+      "range": {
+        "start_byte": 433,
+        "end_byte": 446,
+        "start": {
+          "line": 11,
+          "column": 1
+        },
+        "end": {
+          "line": 11,
+          "column": 14
+        }
+      },
+      "message": "This operation uses a different result carrier from its configured peers.",
+      "evidence": [
+        "Family storage: outlier uses status.",
+        "5 of 6 known peers use expected; 6 of 10 peers have a known carrier."
+      ],
+      "related_locations": [
+        {
+          "path": "operations.cpp",
+          "range": {
+            "start_byte": 356,
+            "end_byte": 390,
+            "start": {
+              "line": 9,
+              "column": 1
+            },
+            "end": {
+              "line": 9,
+              "column": 35
+            }
+          },
+          "role": "convention_peer"
+        },
+        {
+          "path": "operations.cpp",
+          "range": {
+            "start_byte": 154,
+            "end_byte": 188,
+            "start": {
+              "line": 5,
+              "column": 1
+            },
+            "end": {
+              "line": 5,
+              "column": 35
+            }
+          },
+          "role": "convention_peer"
+        },
+        {
+          "path": "operations.cpp",
+          "range": {
+            "start_byte": 305,
+            "end_byte": 340,
+            "start": {
+              "line": 8,
+              "column": 1
+            },
+            "end": {
+              "line": 8,
+              "column": 36
+            }
+          },
+          "role": "convention_peer"
+        },
+        {
+          "path": "operations.cpp",
+          "range": {
+            "start_byte": 204,
+            "end_byte": 239,
+            "start": {
+              "line": 6,
+              "column": 1
+            },
+            "end": {
+              "line": 6,
+              "column": 36
+            }
+          },
+          "role": "convention_peer"
+        },
+        {
+          "path": "operations.cpp",
+          "range": {
+            "start_byte": 255,
+            "end_byte": 289,
+            "start": {
+              "line": 7,
+              "column": 1
+            },
+            "end": {
+              "line": 7,
+              "column": 35
+            }
+          },
+          "role": "convention_peer"
+        }
+      ],
+      "suggestion": "Review whether the operation should follow its peer convention.",
+      "legitimate_if": "This operation deliberately uses a different caller-facing contract.",
+      "fingerprint": "8417a31a3366ccddefdc7c18f08ae0cbb15178cac65edec331f5bbc744c3e6b4"
+    }
+  ],
+  "suppressions": [],
+  "errors": [],
+  "summary": {
+    "findings": 2,
+    "blocking_findings": 0,
+    "suppressed_findings": 0,
+    "stale_suppressions": 0,
+    "skip_reasons": {},
+    "exit_code": 0
+  },
+  "project": {
+    "complete": true,
+    "cohorts": [
+      {
+        "family": "storage",
+        "eligible": 11,
+        "known": 7,
+        "unknown": 4,
+        "carriers": {
+          "expected": 5,
+          "status": 2
+        },
+        "complete": true
+      }
+    ]
+  }
+}

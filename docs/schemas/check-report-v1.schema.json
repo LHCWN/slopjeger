@@ -7,14 +7,15 @@
   "properties": {
     "schema_version": {"const": 1},
     "tool_version": {"type": "string"},
-    "mode": {"const": "check"},
+    "mode": {"enum": ["check", "conventions"]},
     "config_digest": {"oneOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
     "active_config": {"oneOf": [{"$ref": "#/$defs/config"}, {"type": "null"}]},
     "coverage": {"$ref": "#/$defs/coverage"},
     "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
     "suppressions": {"type": "array", "items": {"$ref": "#/$defs/suppression"}},
     "errors": {"type": "array", "items": {"$ref": "#/$defs/error"}},
-    "summary": {"$ref": "#/$defs/summary"}
+    "summary": {"$ref": "#/$defs/summary"},
+    "project": {"$ref": "#/$defs/project"}
   },
   "$defs": {
     "count": {"type": "integer", "minimum": 0},
@@ -70,6 +71,8 @@
             }
           }
         },
+        "architecture": {"$ref": "#/$defs/architecture"},
+        "errors": {"$ref": "#/$defs/convention_policy"},
         "rules": {
           "type": "object",
           "additionalProperties": {
@@ -79,6 +82,155 @@
             "properties": {"blocking": {"type": "boolean"}}
           }
         }
+      }
+    },
+    "relation": {"enum": ["include", "direct_call", "function_reference", "type_use"]},
+    "relations": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/relation"}
+    },
+    "architecture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["components", "forbidden_edges", "cycle_kinds", "adapters"],
+      "properties": {
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "paths"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "paths": {"$ref": "#/$defs/strings", "minItems": 1}
+            }
+          }
+        },
+        "forbidden_edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to", "kinds"],
+            "properties": {
+              "from": {"type": "string"},
+              "to": {"type": "string"},
+              "kinds": {"$ref": "#/$defs/relations", "minItems": 1}
+            }
+          }
+        },
+        "cycle_kinds": {"$ref": "#/$defs/relations"},
+        "adapters": {"$ref": "#/$defs/strings"}
+      }
+    },
+    "convention_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["families", "min_peer_functions", "min_dominant_ratio", "min_known_ratio"],
+      "properties": {
+        "families": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "paths", "operations"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "paths": {"$ref": "#/$defs/strings", "minItems": 1},
+              "operations": {"$ref": "#/$defs/strings", "minItems": 1},
+              "adapters": {"$ref": "#/$defs/strings"}
+            }
+          }
+        },
+        "min_peer_functions": {"type": "integer", "minimum": 1},
+        "min_dominant_ratio": {"type": "number", "exclusiveMinimum": 0.5, "maximum": 1},
+        "min_known_ratio": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+      }
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "parameters", "result"],
+      "properties": {
+        "name": {"type": "string"},
+        "parameters": {"$ref": "#/$defs/strings"},
+        "result": {"type": "string"}
+      }
+    },
+    "declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["signature", "site", "definition"],
+      "properties": {
+        "signature": {"$ref": "#/$defs/signature"},
+        "site": {"$ref": "#/$defs/location"},
+        "definition": {"type": "boolean"},
+        "internal_entry": {"type": "string"}
+      }
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "site", "resolution", "contexts"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/relation"},
+        "site": {"$ref": "#/$defs/location"},
+        "source_declaration": {"$ref": "#/$defs/location"},
+        "target_path": {"type": "string"},
+        "selected_declaration": {"$ref": "#/$defs/location"},
+        "origin": {"type": "array", "items": {"$ref": "#/$defs/location"}},
+        "candidates": {"type": "array", "items": {"$ref": "#/$defs/location"}},
+        "resolution": {"enum": ["resolved", "candidate", "unresolved"]},
+        "definition": {"$ref": "#/$defs/location"},
+        "internal_entry": {"type": "string"},
+        "contexts": {"$ref": "#/$defs/strings", "minItems": 1, "uniqueItems": true}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"resolution": {"const": "resolved"}}},
+          "then": {"required": ["target_path"]},
+          "else": {"not": {"anyOf": [{"required": ["target_path"]}, {"required": ["definition"]}]}}
+        }
+      ]
+    },
+    "cycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["components", "edges"],
+      "properties": {
+        "components": {"$ref": "#/$defs/strings", "minItems": 3},
+        "edges": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/count"}},
+        "context": {"type": "string"}
+      }
+    },
+    "cohort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["family", "eligible", "known", "unknown", "carriers", "complete"],
+      "properties": {
+        "family": {"type": "string"},
+        "eligible": {"$ref": "#/$defs/count"},
+        "known": {"$ref": "#/$defs/count"},
+        "unknown": {"$ref": "#/$defs/count"},
+        "carriers": {
+          "type": "object",
+          "propertyNames": {"enum": ["expected", "optional", "status"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "complete": {"type": "boolean"}
+      }
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["complete"],
+      "properties": {
+        "complete": {"type": "boolean"},
+        "declarations": {"type": "array", "items": {"$ref": "#/$defs/declaration"}},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}},
+        "cycles": {"type": "array", "items": {"$ref": "#/$defs/cycle"}},
+        "cohorts": {"type": "array", "items": {"$ref": "#/$defs/cohort"}}
       }
     },
     "coverage": {
@@ -124,7 +276,8 @@
                 "unsupported_preprocess_source", "unsupported_directive", "invalid_conditional", "unsupported_condition", "unsupported_macro",
                 "preprocess_file_byte_limit", "preprocess_input_byte_limit", "preprocess_output_byte_limit", "include_depth_limit",
                 "include_file_visit_limit", "macro_expansion_limit", "unmapped_semantic_origin", "unresolved_return_contract",
-                "unsupported_local_flow", "unsupported_failure_guard", "no_call_candidate", "unresolved_overload", "unsupported_call_lookup", "unresolved_domain_exception"
+                "unsupported_local_flow", "unsupported_failure_guard", "no_call_candidate", "unresolved_overload", "unsupported_call_lookup", "unresolved_domain_exception",
+                "unresolved_project_edge", "unresolved_clone_callee", "unmapped_project_origin", "ambiguous_component", "incomplete_project_scope"
               ]},
               "bytes": {"$ref": "#/$defs/count"},
               "location": {"$ref": "#/$defs/location"}
@@ -138,7 +291,7 @@
           "properties": {
             "raw_parse": {"$ref": "#/$defs/count"},
             "preprocessing": {"$ref": "#/$defs/count"},
-            "project_index": {"const": 0},
+            "project_index": {"$ref": "#/$defs/count"},
             "git": {"const": 0}
           }
         }
@@ -171,7 +324,7 @@
       "properties": {
         "path": {"type": "string"},
         "range": {"$ref": "#/$defs/range"},
-        "role": {"enum": ["binding", "failure_guard", "call", "selected_declaration", "macro_invocation", "macro_replacement", "catch_handler", "logging_call", "error_return", "nodiscard_attribute", "stub_marker"]}
+        "role": {"enum": ["binding", "failure_guard", "call", "selected_declaration", "macro_invocation", "macro_replacement", "catch_handler", "logging_call", "error_return", "nodiscard_attribute", "stub_marker", "selected_definition", "clone_member", "convention_peer"]}
       }
     },
     "finding": {

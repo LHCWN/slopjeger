@@ -17,6 +17,8 @@ def main():
     for name in (
         "advisory", "blocking", "clean", "failure", "suppressed",
         "lossy-conversion", "lossy-conversion-unresolved", "local-rules",
+        "project-graph", "project-clones", "project-conventions",
+        "project-conventions-incomplete",
     ):
         report = GOLDENS / f"{name}.json"
         validator.validate(json.loads(report.read_text(encoding="utf-8")))

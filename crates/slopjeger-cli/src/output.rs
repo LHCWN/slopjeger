@@ -47,6 +47,39 @@ fn text(report: &Report, out: &mut impl Write, errors: &mut impl Write) -> io::R
         }
         writeln!(out, "  {}", finding.suggestion)?;
     }
+    if let Some(project) = &report.project {
+        for cycle in &project.cycles {
+            writeln!(out, "Component cycle {}", cycle.components.join(" -> "))?;
+            if let Some(context) = &cycle.context {
+                writeln!(out, "  Observed together in {context}")?;
+            }
+            for &edge in &cycle.edges {
+                let site = &project.edges[edge].observed.site;
+                writeln!(
+                    out,
+                    "  {}:{}:{}",
+                    site.path, site.range.start.line, site.range.start.column
+                )?;
+            }
+        }
+        for cohort in &project.cohorts {
+            writeln!(
+                out,
+                "Family {}: {} known of {} eligible operations{}",
+                cohort.family,
+                cohort.known,
+                cohort.eligible,
+                if cohort.complete {
+                    ""
+                } else {
+                    " (incomplete scope)"
+                }
+            )?;
+            for (carrier, count) in &cohort.carriers {
+                writeln!(out, "  {} {count}", carrier.label())?;
+            }
+        }
+    }
     for suppression in &report.suppressions {
         writeln!(
             out,

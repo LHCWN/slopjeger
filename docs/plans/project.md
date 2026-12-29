@@ -4,6 +4,8 @@
 
 ## M2 — project analysis
 
+[Implementation and validation evidence](../validation/M2.md)
+
 | Package | Work and artifacts | Pass condition |
 | --- | --- | --- |
 | 2.1 Index | Freeze project declarations, resolve supported cross-file uses and construct typed edges under [dependency graph](../architecture/graph.md). | Reordering files does not change results. Same-name static functions remain distinct. Header declarations and definitions merge only with evidence. A type use, a function reference and a selected call retain distinct relation kinds and spans. Ambiguous edges cannot enforce policy. |

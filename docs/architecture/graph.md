@@ -2,11 +2,19 @@
 
 [Documentation](../README.md)
 
+## M2 snapshot index
+
+The [project index](../../crates/slopjeger-core/src/project.rs) freezes supported free-function declarations from complete preprocessing contexts. It keeps a separate translation-unit identity for internal linkage. A selected declaration links to a definition when the definition sees that declaration in its own context, both signatures agree and a unique compatible definition is present. An external definition may link across entries when its declaration and body boundaries are outside conditional blocks in its own file. Ordinary header guards and conditions inside the body allow that link. The edge still records the original selection. A same-spelling definition in an independent file supplies no link.
+
+The graph uses active literal include events, selected direct calls, address-of uses of qualified functions such as `&api::run` and `&::api::run`, and resolved record types in function signatures. Each edge carries its original source location and observed entry contexts. When a forwarding macro supplies a use, the graph preserves its invocation and replacement as separate locations. Candidate and unresolved edges are available for review and excluded from policy projection. Header content contributes edges observed in each entry.
+
+A cycle witness comes from one observed translation unit or from independently analyzed entry edges with no conditional-arm or macro provenance. Its ordered edges form a closed path through configured components. Strongly connected components yield one deterministic witness per projection and context. Project inference uses the current snapshot and configured preprocessing inputs. [M2 validation](../validation/M2.md)
+
 ## Dependency graph: first-class and practical
 
 The [include graph prototype](../../crates/slopjeger-core/src/dependencies.rs) adapts Pathologist’s traversal and search order. It records one original byte range per include, searches the including directory first for quoted paths and then configured roots, and supports forward dependencies and reverse impact queries. It never searches the host filesystem. Missing, conditional (including header guards), macro-based and unsupported includes mark coverage incomplete. Only resolved literal edges participate in traversal. A path match alone cannot establish that preprocessing executed an include.
 
-At M1b, feed the same graph from the frontend’s parsed trees and active preprocessor events to avoid a second parse. Retain syntax sites for coverage. Key semantic edges by snapshot and effective configuration. At M2, use separate typed relations and only project compatible edges to components. At M3, union reverse impact from both snapshots for deletions and additions. A new header can shadow an existing match without any previous incoming edge. Track failed search probes or rebuild the relevant inventory whenever a change could alter lookup. Incomplete coverage always requires conservative invalidation.
+The active project graph uses preprocessor events and the semantic tree from the same scan. At M3, union reverse impact from both snapshots for deletions and additions. A new header can shadow an existing match without any previous incoming edge. Track failed search probes or rebuild the relevant inventory whenever a change could alter lookup. Incomplete coverage always requires conservative invalidation.
 
 Required graph layers
 

@@ -1,5 +1,6 @@
 use crate::frontend::{lookup::Signature, preprocess::Context};
 use crate::models::{Contract, Registry};
+use crate::project::policy::{Architecture, ArchitecturePaths, Errors, FamilyPaths};
 use crate::rules;
 use crate::source::Exclusions;
 use serde::{Deserialize, Serialize};
@@ -67,6 +68,8 @@ struct Config {
     rules: BTreeMap<String, RulePolicy>,
     frontend: Frontend,
     models: Models,
+    architecture: Architecture,
+    errors: Errors,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -182,6 +185,10 @@ pub struct ActiveConfig {
     frontend: Frontend,
     #[serde(skip_serializing_if = "Models::is_empty")]
     models: Models,
+    #[serde(skip_serializing_if = "Architecture::is_empty")]
+    pub(crate) architecture: Architecture,
+    #[serde(skip_serializing_if = "Errors::is_empty")]
+    pub(crate) errors: Errors,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -196,6 +203,8 @@ pub struct Settings {
     pub(crate) gtest_paths: Exclusions,
     pub(crate) context: Context,
     pub(crate) registry: Registry,
+    pub(crate) components: ArchitecturePaths,
+    pub(crate) families: Vec<FamilyPaths>,
 }
 
 impl Settings {
@@ -309,6 +318,8 @@ impl Settings {
         let registry = Registry::new(entries)
             .map_err(|error| format!("invalid models.functions entry: {error:?}"))?
             .with_exceptions(&models.domain_exceptions, &models.exception_boundaries)?;
+        let components = config.architecture.compile()?;
+        let families = config.errors.compile()?;
         Ok(Self {
             active: ActiveConfig {
                 profile,
@@ -322,11 +333,15 @@ impl Settings {
                 rules: enabled,
                 frontend,
                 models: config.models,
+                architecture: config.architecture,
+                errors: config.errors,
             },
             exclusions,
             gtest_paths: gtest_matcher,
             context,
             registry,
+            components,
+            families,
         })
     }
 }

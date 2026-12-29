@@ -1,0 +1,149 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "mode": "conventions",
+  "config_digest": "0a46c87fc96f6541cb6acd3bdb200547f9df650094025ba2d3346fb3dc00d8c3",
+  "active_config": {
+    "profile": "slop",
+    "fail_on": "warning",
+    "strict_coverage": true,
+    "max_file_bytes": 4000000,
+    "extensions": [
+      "c",
+      "cc",
+      "cpp",
+      "cxx",
+      "h",
+      "hh",
+      "hpp",
+      "hxx",
+      "inl",
+      "ipp",
+      "tpp"
+    ],
+    "cpp_standard": "unknown",
+    "exclude": [],
+    "gtest_paths": [],
+    "rules": {
+      "errors.inconsistent-strategy": {
+        "blocking": false
+      }
+    },
+    "models": {
+      "functions": [
+        {
+          "name": "legacy",
+          "parameter_types": [],
+          "result_type": "int",
+          "contract": "status",
+          "success": 0
+        },
+        {
+          "name": "outlier",
+          "parameter_types": [],
+          "result_type": "int",
+          "contract": "status",
+          "success": 0
+        },
+        {
+          "name": "adapter",
+          "parameter_types": [],
+          "result_type": "int",
+          "contract": "status",
+          "success": 0
+        }
+      ]
+    },
+    "errors": {
+      "families": [
+        {
+          "name": "storage",
+          "paths": [
+            "*.cpp"
+          ],
+          "operations": [
+            "first",
+            "second",
+            "third",
+            "fourth",
+            "fifth",
+            "legacy",
+            "outlier",
+            "unknown1",
+            "unknown2",
+            "unknown3",
+            "unknown4",
+            "adapter"
+          ],
+          "adapters": [
+            "adapter.cpp"
+          ]
+        }
+      ],
+      "min_peer_functions": 6,
+      "min_dominant_ratio": 0.8,
+      "min_known_ratio": 0.6
+    }
+  },
+  "coverage": {
+    "complete": false,
+    "scope": "selection",
+    "empty_scope": false,
+    "eligible_files": 1,
+    "analyzed_files": 0,
+    "partial_files": 1,
+    "skipped_files": 0,
+    "eligible_bytes": 600,
+    "analyzed_bytes": 0,
+    "partial_bytes": 600,
+    "skipped_bytes": 0,
+    "excluded_files_or_directories": 0,
+    "excluded": [],
+    "issues": [
+      {
+        "path": "operations.cpp",
+        "reason": "incomplete_project_scope",
+        "bytes": 600
+      }
+    ],
+    "stages": {
+      "raw_parse": 0,
+      "preprocessing": 1,
+      "project_index": 1,
+      "git": 0
+    }
+  },
+  "findings": [],
+  "suppressions": [],
+  "errors": [
+    {
+      "code": "strict_coverage",
+      "message": "strict coverage requires every eligible file to be fully analyzed",
+      "location": null
+    }
+  ],
+  "summary": {
+    "findings": 0,
+    "blocking_findings": 0,
+    "suppressed_findings": 0,
+    "stale_suppressions": 0,
+    "skip_reasons": {},
+    "exit_code": 2
+  },
+  "project": {
+    "complete": false,
+    "cohorts": [
+      {
+        "family": "storage",
+        "eligible": 11,
+        "known": 7,
+        "unknown": 4,
+        "carriers": {
+          "expected": 5,
+          "status": 2
+        },
+        "complete": false
+      }
+    ]
+  }
+}

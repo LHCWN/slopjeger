@@ -1,6 +1,6 @@
 # slopjeger documentation
 
-[Repository](../README.md) · [Current evidence](validation/M1c.md) · [Roadmap](plans/roadmap.md)
+[Repository](../README.md) · [Current evidence](validation/M2.md) · [Roadmap](plans/roadmap.md)
 
 Start with the [product scope](product.md). The [foundation plan](plans/foundation.md) and [project plan](plans/project.md) define the 18 pilot checks. The larger catalogs contain proposals. Only the evidence reports describe delivered functionality.
 
@@ -33,6 +33,7 @@ Start with the [product scope](product.md). The [foundation plan](plans/foundati
 
 - [M1b preprocessing, lookup, models and lossy conversion](validation/M1b.md)
 - [M1c local foundation and validation](validation/M1c.md)
+- [M2 project analysis and validation](validation/M2.md)
 - [Test requirements](validation/testing.md) and [future regression matrix](validation/regressions.md)
 - [M0 calibration](validation/calibration.md) and [DeepSeek review setup](review.md)
 - [Competitor comparison](validation/comparison.md)

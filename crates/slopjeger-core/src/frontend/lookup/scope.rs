@@ -92,7 +92,7 @@ pub(super) fn declarator_name<'s>(node: Node<'_>, source: &'s str) -> Result<Opt
     }
 }
 
-fn declarator_id(mut node: Node<'_>) -> Result<Option<Node<'_>>> {
+pub(super) fn declarator_id(mut node: Node<'_>) -> Result<Option<Node<'_>>> {
     loop {
         match node.kind() {
             "identifier" | "type_identifier" | "qualified_identifier" => return Ok(Some(node)),

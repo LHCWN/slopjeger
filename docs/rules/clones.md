@@ -2,6 +2,12 @@
 
 [Documentation](../README.md)
 
+## slop.duplicate-body
+
+Enable the rule with `slopjeger check . --only slop.duplicate-body`. It compares flat free-function bodies with simple parameters, primitive local initializers, supported expressions and returns. A body needs at least three statements and sixteen tokens. It normalizes local bindings by declaration order and keeps signature types, operators, literal spellings and selected external-call identities. Comments and spacing have no effect. The same normalized bytes must be present on both sides of a hash match.
+
+Each group yields one advisory finding with the group size and up to eight other original definition sites. Bodies with unmapped macro expansions or nested bindings fall outside the supported matching shapes. A failed callee lookup in an otherwise eligible body produces `unresolved_clone_callee` at the original call. The clone check skips standalone preprocessing for configured test paths. Production includes and other enabled checks may still require those files. Use the scan exclusions for generated files and fixtures. Results establish shared structure within the supplied scope. [Project evidence](../validation/M2.md)
+
 ## Exact normalized clone detection
 
 Start with exact normalized function-body clones (Type I/limited Type II), not semantic equivalence or expensive near-clone detection.

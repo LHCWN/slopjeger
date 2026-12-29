@@ -1,0 +1,26 @@
+[[errors.families]]
+name = "storage"
+paths = ["*.cpp"]
+operations = ["first", "second", "third", "fourth", "fifth", "legacy", "outlier", "unknown1", "unknown2", "unknown3", "unknown4", "adapter"]
+adapters = ["adapter.cpp"]
+
+[[models.functions]]
+name = "legacy"
+parameter_types = []
+result_type = "int"
+contract = "status"
+success = 0
+
+[[models.functions]]
+name = "outlier"
+parameter_types = []
+result_type = "int"
+contract = "status"
+success = 0
+
+[[models.functions]]
+name = "adapter"
+parameter_types = []
+result_type = "int"
+contract = "status"
+success = 0

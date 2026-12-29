@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "mode": "check",
+  "config_digest": "3885880baa5b4605629f59ebe127c3020eb0bbf6a6a79da70f921d4c2fa40d95",
+  "active_config": {
+    "profile": "slop",
+    "fail_on": "warning",
+    "strict_coverage": false,
+    "max_file_bytes": 4000000,
+    "extensions": [
+      "c",
+      "cc",
+      "cpp",
+      "cxx",
+      "h",
+      "hh",
+      "hpp",
+      "hxx",
+      "inl",
+      "ipp",
+      "tpp"
+    ],
+    "cpp_standard": "unknown",
+    "exclude": [],
+    "gtest_paths": [],
+    "rules": {
+      "slop.duplicate-body": {
+        "blocking": false
+      }
+    }
+  },
+  "coverage": {
+    "complete": true,
+    "scope": "project",
+    "empty_scope": false,
+    "eligible_files": 3,
+    "analyzed_files": 3,
+    "partial_files": 0,
+    "skipped_files": 0,
+    "eligible_bytes": 964,
+    "analyzed_bytes": 964,
+    "partial_bytes": 0,
+    "skipped_bytes": 0,
+    "excluded_files_or_directories": 0,
+    "excluded": [],
+    "issues": [],
+    "stages": {
+      "raw_parse": 0,
+      "preprocessing": 3,
+      "project_index": 3,
+      "git": 0
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "slop.duplicate-body",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "a.cpp",
+      "range": {
+        "start_byte": 20,
+        "end_byte": 52,
+        "start": {
+          "line": 2,
+          "column": 1
+        },
+        "end": {
+          "line": 2,
+          "column": 33
+        }
+      },
+      "message": "These functions have matching normalized bodies.",
+      "evidence": [
+        "3 definitions have identical normalized tokens."
+      ],
+      "related_locations": [
+        {
+          "path": "b.cpp",
+          "range": {
+            "start_byte": 20,
+            "end_byte": 42,
+            "start": {
+              "line": 2,
+              "column": 1
+            },
+            "end": {
+              "line": 2,
+              "column": 23
+            }
+          },
+          "role": "clone_member"
+        },
+        {
+          "path": "b.cpp",
+          "range": {
+            "start_byte": 147,
+            "end_byte": 174,
+            "start": {
+              "line": 7,
+              "column": 1
+            },
+            "end": {
+              "line": 7,
+              "column": 28
+            }
+          },
+          "role": "clone_member"
+        }
+      ],
+      "suggestion": "Review whether one implementation can be shared.",
+      "legitimate_if": "Separate implementations deliberately preserve distinct APIs or roles.",
+      "fingerprint": "8723a656af2ea06e538182330b871aa501b2f85aad6fce3459f6d1f30e6dc275"
+    }
+  ],
+  "suppressions": [],
+  "errors": [],
+  "summary": {
+    "findings": 1,
+    "blocking_findings": 0,
+    "suppressed_findings": 0,
+    "stale_suppressions": 0,
+    "skip_reasons": {},
+    "exit_code": 0
+  },
+  "project": {
+    "complete": true
+  }
+}

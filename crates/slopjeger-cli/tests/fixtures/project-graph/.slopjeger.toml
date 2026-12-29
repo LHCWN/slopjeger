@@ -1,0 +1,16 @@
+[architecture]
+cycle_kinds = ["direct_call"]
+adapters = ["app/adapter.cpp"]
+
+[[architecture.components]]
+name = "app"
+paths = ["app/**"]
+
+[[architecture.components]]
+name = "store"
+paths = ["api/**", "store/**"]
+
+[[architecture.forbidden_edges]]
+from = "app"
+to = "store"
+kinds = ["direct_call"]

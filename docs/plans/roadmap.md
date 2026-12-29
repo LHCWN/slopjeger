@@ -18,6 +18,6 @@ The table gives dependency order. Estimate effort after M0 identifies the cost o
 
 ## What to do next
 
-1. Collect hosted CI and platform evidence for the [ten-rule local foundation](../validation/M1c.md).
-2. Build the project index for [M2](project.md) and use it in a real policy walkthrough. Follow a public API into a private component, show the source edge, add an allowed adapter and verify that the finding disappears. Then close a cycle by changing only a header and compare against the base.
+1. The maintainer confirmed hosted CI for the [ten-rule local foundation](../validation/M1c.md).
+2. Review the [M2 project checks and validation](../validation/M2.md). Verify the Windows and Rust 1.90 jobs for the project-analysis increment ahead of the Git workflows in [M3](project.md).
 3. Use the [experiments plan](experiments.md) to evaluate additional architecture and AI-slop checks without turning every idea into a release dependency. Run [regressions](../validation/regressions.md) and [comparisons](../validation/comparison.md) at each gate.

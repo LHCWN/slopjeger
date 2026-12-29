@@ -70,37 +70,17 @@ An exact function model includes the name, all parameter types and the result ty
 
 `domain_exceptions` lists exact resolved record names for the mixed-channel check. `exception_boundaries` lists function names where both channels are intentional. A boundary applies to all overloads of the named function. Both arrays are optional. The report includes configured frontend settings and models in `active_config` and the config digest.
 
-## Proposed pilot settings
+## Project checks
 
-Later milestones add error policies, type models and architecture settings to the configuration.
+Enable project checks with `--only` or a per-rule policy. The default profiles keep these checks disabled. All three project rules produce advisory findings.
 
 ```toml
-[errors]
-inference = "advisory"
-min_peer_functions = 6
-min_dominant_ratio = 0.8
+[rules."architecture.forbidden-dependency"]
+enabled = true
 
-[[errors.components]]
-name = "storage"
-paths = ["src/storage/**", "include/storage/**"]
-domain_contracts = ["expected"]
-allow_absence = true
-enforce = false
-
-[[errors.components]]
-name = "legacy_c"
-paths = ["src/c_api/**"]
-domain_contracts = ["status", "out-parameter"]
-boundary = true
-
-[[models.types]]
-type = "my::Result"
-contract = "expected"
-
-[[models.types]]
-type = "my::Status"
-contract = "status"
-success = "method:ok" # proposed explicit convention: .ok() == true
+[architecture]
+cycle_kinds = ["include", "direct_call"]
+adapters = ["src/storage/transport_adapter.cpp"]
 
 [[architecture.components]]
 name = "storage"
@@ -108,15 +88,30 @@ paths = ["src/storage/**", "include/storage/**"]
 
 [[architecture.components]]
 name = "transport"
-paths = ["src/transport/**"]
+paths = ["src/transport/**", "include/transport/**"]
 
 [[architecture.forbidden_edges]]
 from = "storage"
 to = "transport"
-kinds = ["include", "direct-call"] # explicit relation-specific policy
+kinds = ["direct_call"]
+
+[errors]
+min_peer_functions = 6
+min_dominant_ratio = 0.8
+min_known_ratio = 0.6
+
+[[errors.families]]
+name = "storage writes"
+paths = ["src/storage/**"]
+operations = ["storage::store", "storage::update", "storage::erase"]
+adapters = ["src/storage/transport_adapter.cpp"]
 ```
 
-Config schemas are proposals; choose a small explicit set of supported model forms and relation-specific architecture policies during implementation. Preprocessing configuration and model version are part of coverage and reproducibility. Reject ambiguous overlapping component policy, invalid model scope, unknown keys/rules, mismatched types and invalid glob patterns. If a config is absent, built-in checks still run. Configured component boundaries/models do not suppress unrelated local errors.
+Component and adapter paths use root-relative glob patterns. Forbidden edges are directional and accept `include`, `direct_call`, `function_reference` and `type_use`. Cycle witnesses use the relation kinds in `cycle_kinds`. Edges incident to an adapter are excluded from the policy projection. An edge with an overlapping component assignment yields a coverage issue for each observing entry, including when the edge is in an unselected header.
+
+An error family lists exact qualified operation names and the paths defining them. Use comparable domain operations and leave ordinary accessors and predicates outside the list. The optional adapter patterns remove matching definitions from the cohort. Each outlier is evaluated against other operations. An ambiguous overload group contributes one unknown operation. Ratio thresholds must be at most one, with dominance above one half and known coverage above zero.
+
+To inspect a family, run `slopjeger conventions . --format json`. The command reads the same configuration and returns observed counts, supported peer evidence and advisory findings. Positional selections show incomplete cohorts and suppress outlier inference. A scope-limited review with `--strict-coverage` exits 2 when families are configured.
 
 Inline suppression should require a specific rule and reason, for example:
 

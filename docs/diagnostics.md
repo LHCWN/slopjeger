@@ -4,6 +4,8 @@
 
 The [version 1 check report](schemas/check-report-v1.schema.json) uses byte-range fingerprints for the current scan. The syntax and semantic reports share the same envelope. Semantic findings label related locations by role. Semantic coverage issues can include a `location` in the entry or in an included file, while `path` identifies the eligible entry affected by the issue. `coverage.stages.preprocessing` counts attempted entry runs. [Syntax evidence](validation/M1a.md) · [Semantic evidence](validation/M1b.md)
 
+Project analysis adds the optional `project` object. It records whether the full project scope was analyzed. Depending on the enabled checks, it also includes declarations, typed edges, cycle witnesses and error cohorts. A cycle refers to zero-based indices in `project.edges`. Each cohort records coverage within its own configured paths. `coverage.stages.project_index` counts eligible entries that supplied a parsed project fragment. The `conventions` command shares the envelope and sets `mode` to `conventions`. [Project reports](validation/M2.md)
+
 Diagnostics must be useful both to a human and to an agent. One actionable issue should not be repeated by multiple rules. Prefer primary issue plus related evidence over N similar warnings.
 
 ```json
@@ -41,7 +43,7 @@ Output should include rule version/schema version, canonical path, byte and disp
 - Record per-side counts for eligible, fully analyzed, partially analyzed and skipped files. The last three sum to eligible. Report excluded inputs separately. Track skipped bytes and reasons, unresolved candidate counts and stage limits. Distinguish ordinary unsupported constructs from missing required inputs. `--strict-coverage` fails on partial or skipped eligible files. Report empty scope explicitly.
 - Resolve the project root from an explicit `--root` or the working directory. Load only its `.slopjeger.toml`. Resolve config paths relative to that root. Positional paths restrict primary findings. Include dependencies inside the root as context and label project coverage when selection is partial.
 - Apply built-in defaults, selected profile, per-rule settings, then CLI overrides. `--only` replaces the enabled set and preserves rule safety restrictions. Reject unknown IDs and unsupported combinations before scanning. The [configuration example](configuration.md) illustrates the full pilot schema for the planned rule set.
-- A suppression must be a standalone source comment with one registered ID and a nonblank reason. Match only primary spans starting on the immediately following physical line in the same file. Record all matches. Report stale directives as advisory and malformed ones as configuration errors. Strings and inactive directives cannot waive active findings.
+- A suppression must be a standalone source comment with one registered ID and a nonblank reason. Match only primary spans starting on the immediately following physical line in the same file. Architecture findings use the directives active in each observing translation unit, including directives in selected headers activated by an includer. A finding remains visible when an observing context has no matching directive. Record all matches. Report stale directives as advisory and malformed ones as configuration errors. Strings and inactive directives cannot waive active findings.
 
 ## Profiles and exit semantics
 

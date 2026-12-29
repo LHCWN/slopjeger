@@ -5,6 +5,10 @@ use crate::frontend::lookup::{Lookup, Unresolved};
 use crate::frontend::preprocess::{
     CoverageReason, Limits, Origin, Preprocessor, SourceSpan, TranslationUnit,
 };
+use crate::project::{
+    self,
+    policy::{Enabled, ARCHITECTURE},
+};
 use crate::rules::{self, LocalContext, LocalObservation};
 use crate::source::{display_path, Coordinates, SourceEntry};
 use std::collections::BTreeMap;
@@ -111,33 +115,94 @@ pub(super) fn analyze(
         }
     }
 
-    // Collect active entry comments, using their physical lines in the
-    // snapshot for the next-line suppression contract.
+    let project = Enabled::new(settings).for_path(settings, &entry.path);
+    if project.any() {
+        result.project = Some(Box::new(project::extract(
+            &unit,
+            &lookup,
+            settings,
+            project,
+            &mut |origin| {
+                let span = origin
+                    .expansion
+                    .as_ref()
+                    .map(|expansion| &expansion.invocation)
+                    .or(origin.spelling.as_ref())?;
+                let primary = locations.get(span, None)?;
+                let mut related = Vec::new();
+                if let Some(expansion) = &origin.expansion {
+                    related.extend(locations.get(&expansion.invocation, Some("macro_invocation")));
+                    if let Some(replacement) = &expansion.replacement {
+                        related.extend(locations.get(replacement, Some("macro_replacement")));
+                    }
+                }
+                Some((primary, related))
+            },
+        )));
+    }
+
+    // Keep architecture directives with the translation unit that observed
+    // them. Included headers may have different active comments per entry.
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         if node.is_error() {
             continue;
         }
-        if node.kind() == "comment" {
-            if let Some(origin) = unit.origin(node.byte_range()) {
-                if let Some(span) = origin
-                    .spelling
-                    .filter(|span| span.path.as_ref() == entry.path)
-                {
-                    let coordinates = locations
-                        .coordinates
-                        .entry(span.path)
-                        .or_insert_with(|| Coordinates::new(text));
-                    suppression::collect(span.bytes, text, coordinates, result, |id| {
-                        !syntax_enabled
-                            || id.is_none_or(|id| {
-                                rules::get(id).is_some_and(|rule| rule.local.is_some())
-                            })
-                    });
+        if node.kind() != "comment" {
+            pending.extend(rules::children(node).filter(|child| child.is_named()));
+            continue;
+        }
+        let Some(span) = unit
+            .origin(node.byte_range())
+            .and_then(|origin| origin.spelling)
+        else {
+            continue;
+        };
+        let in_entry = span.path.as_ref() == entry.path;
+        if !in_entry && !project.architecture {
+            continue;
+        }
+        let Some(source) = unit.source(&span.path) else {
+            continue;
+        };
+        if !suppression::may_be_directive(&source[span.bytes.clone()]) {
+            continue;
+        }
+        let path = display_path(&span.path);
+        let coordinates = locations
+            .coordinates
+            .entry(span.path)
+            .or_insert_with(|| Coordinates::new(source));
+        let parsed = suppression::parse(span.bytes, source, coordinates, &path, |id| {
+            if in_entry {
+                !syntax_enabled
+                    || id.is_none_or(|id| {
+                        rules::get(id).is_some_and(|rule| rule.local.is_some())
+                            || project::policy::is_project_rule(id)
+                    })
+            } else {
+                id == Some(ARCHITECTURE)
+            }
+        });
+        if let Some(parsed) = parsed {
+            if project.architecture
+                && (!in_entry
+                    || parsed
+                        .as_ref()
+                        .is_ok_and(|directive| directive.rule_id == ARCHITECTURE))
+            {
+                result
+                    .project
+                    .as_mut()
+                    .expect("architecture fragment")
+                    .architecture_comments
+                    .push(parsed);
+            } else {
+                match parsed {
+                    Ok(directive) => result.suppressions.push(directive),
+                    Err(error) => result.errors.push(error),
                 }
             }
-        } else {
-            pending.extend(rules::children(node).filter(|child| child.is_named()));
         }
     }
     true

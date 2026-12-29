@@ -94,6 +94,12 @@ Two modes use the same observations:
 
 **Example diagnosis:** "Storage component: 8 of 9 confidently classified peer operations return expected. Newly added updateRecord returns a modeled bool status and an error string. Consider matching existing interfaces or documenting this as an adapter." Include actual peer locations and report unknown coverage. This is advisory until explicitly enforced.
 
+### errors.inconsistent-strategy
+
+The implementation starts with explicitly configured families of named free functions. Resolved `std::expected`, `std::optional` and exact status models supply known carriers. Unmodeled results, unresolved aliases, ambiguous overload groups and bodies with explicit throws count as unknown. Recognizable qualified out-of-line definitions count as unknown while their signatures are outside the lookup subset. Recognizable overload definitions still count toward ambiguity when their signatures cannot be classified. Repeated declarations do not vote. Adapter and test paths are outside the cohort.
+
+The default thresholds require six known peers, at least 80% dominance among known peers and at least 60% known coverage among eligible peers. Each operation is excluded from its own peer counts. The finding includes the observed ratios and up to five peer definitions. `conventions` reports counts even when inference abstains. A partial positional selection or an incomplete semantic scan of a family path prevents outlier inference for that family. Findings are advisory. [Configuration](../configuration.md#project-checks) · [Threshold fixtures](../validation/M2.md)
+
 ## History-aware convention drift
 
 For `errors.strategy-drift` (M3), derive the convention from the selected **base revision** or declared policy, not a sample contaminated with the new patch. Match old/new logical function identities conservatively; if ambiguous, report uncertainty rather than assuming a change.

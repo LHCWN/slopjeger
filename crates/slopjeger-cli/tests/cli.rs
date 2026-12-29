@@ -385,7 +385,7 @@ fn rules_and_explain_use_the_same_catalog() {
     let cmd = cli(root.path(), &["rules"]);
     assert!(cmd.status.success());
     let list = String::from_utf8(cmd.stdout).unwrap();
-    assert_eq!(list.lines().count(), 10);
+    assert_eq!(list.lines().count(), 13);
     for line in list.lines() {
         let (id, _) = line.split_once('\t').unwrap();
         let detail = cli(root.path(), &["explain", id]);
@@ -1099,6 +1099,821 @@ fn validates_local_rule_model_configuration() {
         assert_eq!(
             json(dir, &["check", "--format=json"], 2)["errors"][0]["code"],
             "invalid_configuration"
+        );
+    }
+}
+
+fn project_fixture(name: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+fn original(root: &Path, site: &Value) -> String {
+    let path = root.join(site["path"].as_str().unwrap());
+    let bytes = fs::read(path).unwrap();
+    let range = &site["range"];
+    let start = range["start_byte"].as_u64().unwrap() as usize;
+    let end = range["end_byte"].as_u64().unwrap() as usize;
+    std::str::from_utf8(&bytes[start..end]).unwrap().to_owned()
+}
+
+#[test]
+fn project_graph_keeps_typed_witnesses_separate_and_requires_merge_evidence() {
+    let root = project_fixture("project-graph");
+    let args = [
+        "check",
+        "--only=architecture.forbidden-dependency",
+        "--format=json",
+    ];
+    let one = cli(&root, &args);
+    let parallel = cli(&root, &[&args[..], &["--workers", "4"]].concat());
+    assert!(one.status.success() && parallel.status.success());
+    assert_eq!(one.stdout, parallel.stdout);
+    assert_eq!(
+        one.stdout,
+        include_bytes!("fixtures/golden/project-graph.json")
+    );
+    let report: Value = serde_json::from_slice(&one.stdout).unwrap();
+    let project = &report["project"];
+    assert_eq!(report["summary"]["findings"], 2);
+    assert_eq!(report["summary"]["blocking_findings"], 0);
+    let body = &report["findings"][0];
+    assert_eq!(original(&root, body), "::store::read()");
+    let edges = project["edges"].as_array().unwrap();
+    let edge = |kind: &str, spelling: &str| {
+        edges
+            .iter()
+            .find(|edge| edge["kind"] == kind && original(&root, &edge["site"]) == spelling)
+            .unwrap()
+    };
+    let read = edges
+        .iter()
+        .find(|edge| {
+            edge["site"]["path"] == "app/main.cpp"
+                && edge["kind"] == "direct_call"
+                && original(&root, &edge["site"]) == "::store::read()"
+        })
+        .unwrap();
+    assert_eq!(
+        original(&root, &read["selected_declaration"]),
+        "int read();"
+    );
+    assert_eq!(read["definition"]["path"], "store/read.cpp");
+    assert_eq!(original(&root, &read["definition"]), "int read()");
+    assert!(edge("direct_call", "::store::detached()")["definition"].is_null());
+    let ambiguous = edge("direct_call", "::store::ambiguous(arg)");
+    assert_eq!(ambiguous["resolution"], "candidate");
+    assert_eq!(ambiguous["candidates"].as_array().unwrap().len(), 2);
+    assert!(!report["coverage"]["complete"].as_bool().unwrap());
+    assert_eq!(
+        edge("function_reference", "&::store::read")["target_path"],
+        "api/store.hpp"
+    );
+    assert_eq!(
+        original(
+            &root,
+            &edge("type_use", "store::Token")["selected_declaration"]
+        ),
+        "Token"
+    );
+    let local: Vec<_> = edges
+        .iter()
+        .filter_map(|edge| edge["internal_entry"].as_str())
+        .collect();
+    assert_eq!(local, ["app/main.cpp", "store/read.cpp"]);
+    let cycle = &project["cycles"][0];
+    assert_eq!(
+        cycle["components"],
+        serde_json::json!(["app", "store", "app"])
+    );
+    let sites: Vec<_> = cycle["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|index| original(&root, &edges[index.as_u64().unwrap() as usize]["site"]))
+        .collect();
+    assert_eq!(sites, ["::store::read()", "::app::mirror()"]);
+
+    let selected = |paths: [&str; 2]| {
+        let report = cli(&root, &[&args[..], &paths].concat());
+        assert!(report.status.success());
+        report.stdout
+    };
+    assert_eq!(
+        selected(["app/main.cpp", "store/read.cpp"]),
+        selected(["store/read.cpp", "app/main.cpp"])
+    );
+}
+
+#[test]
+fn mutually_exclusive_preprocessor_arms_cannot_establish_a_component_cycle() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    for (file, text) in [
+        (
+            ".slopjeger.toml",
+            r#"
+[architecture]
+cycle_kinds = ["include"]
+[[architecture.components]]
+name = "a"
+paths = ["a.hpp"]
+[[architecture.components]]
+name = "b"
+paths = ["b.hpp"]
+"#,
+        ),
+        (
+            "a.hpp",
+            "#pragma once\n#if defined(PICK)\n#include \"b.hpp\"\n#endif\n",
+        ),
+        (
+            "b.hpp",
+            "#pragma once\n#if !defined(PICK)\n#include \"a.hpp\"\n#endif\n",
+        ),
+        ("first.cpp", "#define PICK 1\n#include \"a.hpp\"\n"),
+        ("second.cpp", "#include \"b.hpp\"\n"),
+    ] {
+        fs::write(dir.join(file), text).unwrap();
+    }
+    let args = [
+        "check",
+        "--only=architecture.forbidden-dependency",
+        "--format=json",
+    ];
+    let report = json(dir, &args, 0);
+    assert!(report["project"]["cycles"].is_null());
+    let edges = report["project"]["edges"].as_array().unwrap();
+    assert!(edges
+        .iter()
+        .any(|edge| edge["site"]["path"] == "a.hpp" && edge["target_path"] == "b.hpp"));
+    assert!(edges
+        .iter()
+        .any(|edge| edge["site"]["path"] == "b.hpp" && edge["target_path"] == "a.hpp"));
+    fs::write(
+        dir.join("b.hpp"),
+        "#pragma once\n#if defined(PICK)\n#include \"a.hpp\"\n#endif\n",
+    )
+    .unwrap();
+    let report = json(dir, &args, 0);
+    assert_eq!(report["project"]["cycles"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn project_clones_group_three_definitions_and_preserve_calls_literals_and_bindings() {
+    let root = project_fixture("project-clones");
+    let args = ["check", "--only=slop.duplicate-body", "--format=json"];
+    let output = cli(&root, &args);
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        include_bytes!("fixtures/golden/project-clones.json")
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["summary"]["findings"], 1);
+    let group = &report["findings"][0];
+    assert_eq!(original(&root, group), "int alpha(int first, int second)");
+    let peers: Vec<_> = group["related_locations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|site| original(&root, site))
+        .collect();
+    assert_eq!(
+        peers,
+        ["int beta(int x, int y)", "int gamma(int lhs, int rhs)"]
+    );
+    let syntax = json(&root, &["check", "--format=json"], 0);
+    assert!(syntax["project"].is_null());
+    assert_eq!(syntax["coverage"]["stages"]["project_index"], 0);
+    assert_eq!(syntax["coverage"]["stages"]["preprocessing"], 0);
+}
+
+#[test]
+fn convention_peer_thresholds_exclude_the_outlier_declarations_and_adapters() {
+    let fixture = project_fixture("project-conventions");
+    let args = ["conventions", "--format=json"];
+    let output = cli(&fixture, &args);
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        include_bytes!("fixtures/golden/project-conventions.json")
+    );
+    let partial = cli(
+        &fixture,
+        &[
+            "conventions",
+            "operations.cpp",
+            "--strict-coverage",
+            "--format=json",
+        ],
+    );
+    assert_eq!(partial.status.code(), Some(2));
+    assert_eq!(
+        partial.stdout,
+        include_bytes!("fixtures/golden/project-conventions-incomplete.json")
+    );
+
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let policy = fs::read_to_string(fixture.join(".slopjeger.toml")).unwrap();
+    let source = fs::read_to_string(fixture.join("operations.cpp")).unwrap();
+    fs::copy(fixture.join("adapter.cpp"), dir.join("adapter.cpp")).unwrap();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        policy.replace("\"unknown4\"", "\"unknown4\", \"unknown5\""),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("operations.cpp"),
+        format!("{source}\nint unknown5() {{ return 1; }}\n"),
+    )
+    .unwrap();
+    let report = json(dir, &args, 0);
+    assert_eq!(report["project"]["cohorts"][0]["eligible"], 12);
+    assert_eq!(report["project"]["cohorts"][0]["known"], 7);
+    assert_eq!(report["summary"]["findings"], 0);
+
+    let source = source
+        .replace(
+            "std::expected<void, Error> fourth() { return {}; }",
+            "int fourth() { return 0; }",
+        )
+        .replace(
+            "std::expected<void, Error> fifth() { return {}; }",
+            "int fifth() { return 0; }",
+        );
+    let policy = format!("{policy}\n{}", ["fourth", "fifth"].map(|name| format!(
+        "\n[[models.functions]]\nname='{name}'\nparameter_types=[]\nresult_type='int'\ncontract='status'\nsuccess=0\n"
+    )).join(""));
+    fs::write(dir.join(".slopjeger.toml"), policy).unwrap();
+    // Each status candidate sees three expected peers and three status peers.
+    fs::write(dir.join("operations.cpp"), source).unwrap();
+    let report = json(dir, &args, 0);
+    assert_eq!(
+        report["project"]["cohorts"][0]["carriers"],
+        serde_json::json!({"expected": 3, "status": 4})
+    );
+    assert_eq!(report["summary"]["findings"], 0);
+}
+
+#[test]
+fn architecture_uses_literal_paths_and_separates_macro_invocation_and_replacement() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        r#"
+[[architecture.components]]
+name="client"
+paths=["client%.cpp"]
+[[architecture.components]]
+name="library"
+paths=["api.hpp"]
+[[architecture.forbidden_edges]]
+from="client"
+to="library"
+kinds=["direct_call"]
+"#,
+    )
+    .unwrap();
+    let header = "#pragma once\nnamespace lib { int read(int); }\n#define READ(x) lib::read(x)\n";
+    let source = "#include \"api.hpp\"\nint entry(int value) { return READ(value); }\n";
+    fs::write(dir.join("api.hpp"), header).unwrap();
+    fs::write(dir.join("client%.cpp"), source).unwrap();
+    let args = [
+        "check",
+        "--only=architecture.forbidden-dependency",
+        "--strict-coverage",
+        "--format=json",
+    ];
+    let report = json(dir, &args, 0);
+    assert_eq!(report["summary"]["findings"], 1);
+    let finding = &report["findings"][0];
+    assert_eq!(finding["path"], "client%25.cpp");
+    let range = &finding["range"];
+    assert_eq!(range["start_byte"], source.find("READ").unwrap());
+    assert_eq!(
+        range["end_byte"],
+        source.find("READ").unwrap() + "READ(value)".len()
+    );
+    let related = finding["related_locations"].as_array().unwrap();
+    assert!(related.iter().any(|site| site["role"] == "macro_invocation"
+        && site["path"] == "client%25.cpp"
+        && site["range"] == *range));
+    assert!(related
+        .iter()
+        .any(|site| site["role"] == "macro_replacement" && original(dir, site) == "lib::read(x)"));
+
+    fs::write(dir.join("client%.cpp"), "#include \"api.hpp\"\nint entry(int value) {\n// slopjeger-ignore-next-line[architecture.forbidden-dependency]: stable ABI shim\nreturn READ(value);\n}\n").unwrap();
+    let report = json(dir, &args, 0);
+    assert_eq!(report["summary"]["findings"], 0);
+    assert_eq!(report["suppressions"][0]["status"], "matched");
+}
+
+#[test]
+fn convention_coverage_stays_local_to_each_configured_family() {
+    let fixture = project_fixture("project-conventions");
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let policy = fs::read_to_string(fixture.join(".slopjeger.toml")).unwrap();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        policy.replace("*.cpp", "operations.cpp"),
+    )
+    .unwrap();
+    fs::copy(fixture.join("operations.cpp"), dir.join("operations.cpp")).unwrap();
+    fs::write(dir.join("unrelated.cpp"), "int broken( {").unwrap();
+    let args = ["conventions", "--format=json"];
+    let report = json(dir, &args, 0);
+    assert_eq!(report["coverage"]["complete"], false);
+    assert_eq!(report["coverage"]["stages"]["preprocessing"], 1);
+    assert_eq!(report["project"]["cohorts"][0]["complete"], true);
+    assert_eq!(report["summary"]["findings"], 2);
+
+    fs::write(dir.join(".slopjeger.toml"), policy).unwrap();
+    let report = json(dir, &args, 0);
+    assert_eq!(report["project"]["cohorts"][0]["complete"], false);
+    assert_eq!(report["summary"]["findings"], 0);
+}
+
+#[test]
+fn project_review_definition_links_ignore_overloads_with_different_arity() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        r#"
+[[architecture.components]]
+name = "caller"
+paths = ["main.cpp"]
+[[architecture.components]]
+name = "implementation"
+paths = ["impl.cpp"]
+[[architecture.forbidden_edges]]
+from = "caller"
+to = "implementation"
+kinds = ["direct_call"]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("api.hpp"),
+        "#pragma once\nint f();\nint f(int (*cb)(int));\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("impl.cpp"),
+        "#include \"api.hpp\"\nint f() { return 1; }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.cpp"),
+        "#include \"api.hpp\"\nint caller() { return ::f(); }\n",
+    )
+    .unwrap();
+    let report = json(
+        dir,
+        &[
+            "check",
+            "--only=architecture.forbidden-dependency",
+            "--strict-coverage",
+            "--format=json",
+        ],
+        0,
+    );
+    assert_eq!(report["summary"]["findings"], 1);
+    let finding = &report["findings"][0];
+    assert_eq!(original(dir, finding), "::f()");
+    let witnesses = finding["related_locations"].as_array().unwrap();
+    assert!(witnesses
+        .iter()
+        .any(|site| site["role"] == "selected_definition"
+            && site["path"] == "impl.cpp"
+            && original(dir, site) == "int f()"));
+}
+
+#[test]
+fn project_review_unsupported_overload_counts_as_an_unknown_operation() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let fixture = project_fixture("project-conventions");
+    fs::copy(fixture.join(".slopjeger.toml"), dir.join(".slopjeger.toml")).unwrap();
+    fs::copy(fixture.join("adapter.cpp"), dir.join("adapter.cpp")).unwrap();
+    let source = fs::read_to_string(fixture.join("operations.cpp")).unwrap();
+    let args = ["conventions", "--format=json"];
+    fs::write(dir.join("operations.cpp"), &source).unwrap();
+    assert_eq!(json(dir, &args, 0)["summary"]["findings"], 2);
+    for overload in [
+        "int first(int value) noexcept { return value; }",
+        "int* first(int*) { return nullptr; }",
+        "template <typename T> int first(T) { return 0; }",
+    ] {
+        fs::write(
+            dir.join("operations.cpp"),
+            format!("{source}\n{overload}\n"),
+        )
+        .unwrap();
+        let report = json(dir, &args, 0);
+        let cohort = &report["project"]["cohorts"][0];
+        assert_eq!(cohort["known"], 6, "{overload}");
+        assert_eq!(cohort["unknown"], 5);
+        assert_eq!(report["summary"]["findings"], 0);
+    }
+}
+
+#[test]
+fn project_review_component_overlap_marks_the_observing_selection_partial() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        r#"
+[[architecture.components]]
+name = "entry"
+paths = ["a.cpp", "b.hpp"]
+[[architecture.components]]
+name = "first"
+paths = ["c.hpp"]
+[[architecture.components]]
+name = "second"
+paths = ["c.hpp"]
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("a.cpp"), "#include \"b.hpp\"\n").unwrap();
+    fs::write(dir.join("b.hpp"), "#include \"c.hpp\"\n").unwrap();
+    fs::write(dir.join("c.hpp"), "#pragma once\n").unwrap();
+    let report = json(
+        dir,
+        &[
+            "check",
+            "a.cpp",
+            "--only=architecture.forbidden-dependency",
+            "--strict-coverage",
+            "--format=json",
+        ],
+        2,
+    );
+    assert_eq!(report["coverage"]["partial_files"], 1);
+    let issue = &report["coverage"]["issues"][0];
+    assert_eq!(issue["path"], "a.cpp");
+    assert_eq!(issue["reason"], "ambiguous_component");
+    assert_eq!(issue["location"]["path"], "b.hpp");
+    assert_eq!(original(dir, &issue["location"]), "\"c.hpp\"");
+}
+
+#[test]
+fn project_review_clone_lookup_gaps_only_count_for_eligible_bodies() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let candidates = r#"
+int first(int value) {
+    int result = ::lib::f(value);
+    result = result + 2;
+    return result * 3;
+}
+int second(int input) {
+    int copy = ::lib::f(input);
+    copy = copy + 2;
+    return copy * 3;
+}
+int short_body(int value) { return ::lib::f(value); }
+int nested_body(int value) {
+    int result = ::lib::f(value);
+    if (value) { result = 2; }
+    return result * 3;
+}
+"#;
+    let args = [
+        "check",
+        "--only=slop.duplicate-body",
+        "--strict-coverage",
+        "--format=json",
+    ];
+    fs::write(
+        dir.join("main.cpp"),
+        format!("namespace lib {{ int f(int); int f(char); }}\n{candidates}"),
+    )
+    .unwrap();
+    let report = json(dir, &args, 2);
+    let issues = report["coverage"]["issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 2);
+    for (issue, spelling) in issues.iter().zip(["::lib::f(value)", "::lib::f(input)"]) {
+        assert_eq!(issue["reason"], "unresolved_clone_callee");
+        assert_eq!(issue["path"], "main.cpp");
+        assert_eq!(original(dir, &issue["location"]), spelling);
+    }
+    assert_eq!(report["summary"]["findings"], 0);
+    fs::write(
+        dir.join("main.cpp"),
+        format!("namespace lib {{ int f(int); }}\n{candidates}"),
+    )
+    .unwrap();
+    let report = json(dir, &args, 0);
+    assert_eq!(report["summary"]["findings"], 1);
+}
+
+#[test]
+fn project_review_contextual_edge_gaps_belong_to_the_entry_that_activated_them() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(
+        dir.join("a.cpp"),
+        "#define ACTIVE 1\n#include \"lib.hpp\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("lib.hpp"),
+        "#ifdef ACTIVE\nint active() { return ::unknown(); }\n#endif\n",
+    )
+    .unwrap();
+    let args = [
+        "check",
+        "--only=architecture.forbidden-dependency",
+        "--strict-coverage",
+        "--format=json",
+    ];
+    let report = json(dir, &args, 2);
+    assert_eq!(report["coverage"]["analyzed_files"], 1);
+    assert_eq!(report["coverage"]["partial_files"], 1);
+    let issue = &report["coverage"]["issues"][0];
+    assert_eq!(issue["path"], "a.cpp");
+    assert_eq!(issue["reason"], "unresolved_project_edge");
+    assert_eq!(issue["location"]["path"], "lib.hpp");
+    assert_eq!(original(dir, &issue["location"]), "::unknown()");
+    let standalone = json(dir, &[&args[..], &["lib.hpp"]].concat(), 0);
+    assert_eq!(standalone["coverage"]["complete"], true);
+}
+
+#[test]
+fn project_review_clone_preprocessing_skips_test_entries_but_respects_production_includes() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        "[scan]\ngtest_paths = ['test.cpp']\n",
+    )
+    .unwrap();
+    fs::write(dir.join("test.cpp"), "#include <gtest/gtest.h>\n").unwrap();
+    fs::write(dir.join("main.cpp"), "int f() { return 0; }\n").unwrap();
+    let args = [
+        "check",
+        "--only=slop.duplicate-body",
+        "--strict-coverage",
+        "--format=json",
+    ];
+    let report = json(dir, &args, 0);
+    assert_eq!(report["coverage"]["analyzed_files"], 2);
+    assert_eq!(report["coverage"]["stages"]["preprocessing"], 1);
+    assert_eq!(report["coverage"]["stages"]["project_index"], 1);
+
+    let graph = json(
+        dir,
+        &[
+            "check",
+            "--only=slop.duplicate-body,architecture.forbidden-dependency",
+            "--strict-coverage",
+            "--format=json",
+        ],
+        2,
+    );
+    assert_eq!(graph["coverage"]["stages"]["preprocessing"], 2);
+    assert_eq!(graph["coverage"]["issues"][0]["path"], "test.cpp");
+
+    fs::write(dir.join("main.cpp"), "#include \"test.cpp\"\n").unwrap();
+    let report = json(dir, &args, 2);
+    assert_eq!(report["coverage"]["stages"]["preprocessing"], 1);
+    let issue = &report["coverage"]["issues"][0];
+    assert_eq!(issue["path"], "main.cpp");
+    assert_eq!(issue["reason"], "missing_include");
+    assert_eq!(issue["location"]["path"], "test.cpp");
+    assert_eq!(original(dir, &issue["location"]), "<gtest/gtest.h>");
+}
+
+#[test]
+fn project_review_counts_out_of_line_definitions_as_unknown_peers() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let fixture = project_fixture("project-conventions");
+    let policy = fs::read_to_string(fixture.join(".slopjeger.toml")).unwrap();
+    let source = fs::read_to_string(fixture.join("operations.cpp")).unwrap();
+    let args = ["conventions", "--format=json"];
+    for definition in [
+        "namespace ops { Status unknown5() { return 1; } }",
+        "Status ops::unknown5() { return 1; }",
+    ] {
+        fs::write(
+            dir.join(".slopjeger.toml"),
+            policy.replace("\"unknown4\"", "\"unknown4\", \"ops::unknown5\""),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("operations.cpp"),
+            format!("{source}\nnamespace ops {{ Status unknown5(); }}\n{definition}\n"),
+        )
+        .unwrap();
+        let report = json(dir, &args, 0);
+        let cohort = &report["project"]["cohorts"][0];
+        assert_eq!(cohort["eligible"], 12, "{definition}");
+        assert_eq!(cohort["unknown"], 5);
+        assert_eq!(report["summary"]["findings"], 0);
+    }
+}
+
+#[test]
+fn project_review_links_definitions_through_a_shared_header_guard() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        r#"
+[[architecture.components]]
+name = "caller"
+paths = ["main.cpp"]
+[[architecture.components]]
+name = "api"
+paths = ["api.hpp"]
+[[architecture.components]]
+name = "implementation"
+paths = ["impl.cpp"]
+[[architecture.forbidden_edges]]
+from = "caller"
+to = "implementation"
+kinds = ["direct_call"]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("api.hpp"),
+        "#ifndef API_HPP\n#define API_HPP\nint run();\n#endif\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.cpp"),
+        "#include \"api.hpp\"\nint caller() { return ::run(); }\n",
+    )
+    .unwrap();
+    let args = [
+        "check",
+        "--only=architecture.forbidden-dependency",
+        "--strict-coverage",
+        "--format=json",
+    ];
+    for (definition, findings) in [
+        ("#include \"api.hpp\"\nint run() { return 1; }\n", 1),
+        ("#include \"api.hpp\"\nint run() {\n#ifdef FEATURE\nreturn 2;\n#else\nreturn 1;\n#endif\n}\n", 1),
+        ("#include \"api.hpp\"\n#define LOCAL_FEATURE\n#ifdef LOCAL_FEATURE\nint run() { return 1; }\n#endif\n", 0),
+        ("#include \"api.hpp\"\n#define LOCAL_FEATURE\nint run()\n#ifdef LOCAL_FEATURE\n{ return 1; }\n#endif\n", 0),
+    ] {
+        fs::write(dir.join("impl.cpp"), definition).unwrap();
+        let report = json(dir, &args, 0);
+        assert_eq!(report["summary"]["findings"], findings, "{definition}");
+        if findings > 0 {
+            let finding = &report["findings"][0];
+            assert_eq!(original(dir, finding), "::run()");
+            assert!(finding["related_locations"].as_array().unwrap().iter().any(|site|
+                site["role"] == "selected_definition" && site["path"] == "impl.cpp"
+                    && original(dir, site) == "int run()"));
+        }
+    }
+}
+
+#[test]
+fn project_review_header_directives_match_in_the_active_includer_context() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        r#"
+[[architecture.components]]
+name = "client"
+paths = ["client.hpp", "control.hpp"]
+[[architecture.components]]
+name = "library"
+paths = ["api.hpp"]
+[[architecture.forbidden_edges]]
+from = "client"
+to = "library"
+kinds = ["direct_call"]
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("api.hpp"), "#pragma once\nint run();\n").unwrap();
+    fs::write(
+        dir.join("main.cpp"),
+        "#define FEATURE 1\n#include \"client.hpp\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("second.cpp"),
+        "#define FEATURE 1\n#include \"client.hpp\"\n",
+    )
+    .unwrap();
+    let directive =
+        "// slopjeger-ignore-next-line[architecture.forbidden-dependency]: legacy entry";
+    let active = format!("#include \"api.hpp\"\n#ifdef FEATURE\ninline int client() {{\n{directive}\nreturn ::run();\n}}\n#endif\n");
+    fs::write(dir.join("client.hpp"), &active).unwrap();
+    fs::write(
+        dir.join("control.hpp"),
+        "#include \"api.hpp\"\ninline int control() {\n\nreturn ::run();\n}\n",
+    )
+    .unwrap();
+    let args = [
+        "check",
+        "--only=architecture.forbidden-dependency",
+        "--strict-coverage",
+        "--format=json",
+    ];
+    let report = json(dir, &args, 0);
+    assert_eq!(report["summary"]["findings"], 1);
+    assert_eq!(report["findings"][0]["path"], "control.hpp");
+    assert_eq!(report["summary"]["suppressed_findings"], 1);
+    let audit = report["suppressions"].as_array().unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0]["status"], "matched");
+    assert_eq!(audit[0]["path"], "client.hpp");
+    assert_eq!(audit[0]["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(original(dir, &audit[0]), directive);
+    let parallel = json(dir, &[&args[..], &["--workers", "4"]].concat(), 0);
+    assert_eq!(report, parallel);
+
+    let header_only = json(dir, &[&args[..], &["client.hpp"]].concat(), 0);
+    assert_eq!(header_only["summary"]["findings"], 0);
+    assert!(header_only["suppressions"].as_array().unwrap().is_empty());
+    fs::write(dir.join("client.hpp"), active.replace(directive, "")).unwrap();
+    let report = json(dir, &args, 0);
+    assert_eq!(report["summary"]["findings"], 2);
+}
+
+#[test]
+fn project_review_resolves_relative_qualified_function_addresses() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        r#"
+[[architecture.components]]
+name = "caller"
+paths = ["main.cpp"]
+[[architecture.components]]
+name = "api"
+paths = ["api.hpp"]
+[[architecture.forbidden_edges]]
+from = "caller"
+to = "api"
+kinds = ["function_reference"]
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("api.hpp"), "namespace api { int run(); }\n").unwrap();
+    for address in ["&api::run", "&::api::run"] {
+        fs::write(
+            dir.join("main.cpp"),
+            format!("#include \"api.hpp\"\nvoid caller() {{ auto callback = {address}; }}\n"),
+        )
+        .unwrap();
+        let report = json(
+            dir,
+            &[
+                "check",
+                "--only=architecture.forbidden-dependency",
+                "--strict-coverage",
+                "--format=json",
+            ],
+            0,
+        );
+        assert_eq!(report["summary"]["findings"], 1);
+        assert_eq!(original(dir, &report["findings"][0]), address);
+        assert_eq!(
+            original(dir, &report["findings"][0]["related_locations"][0]),
+            "int run();"
+        );
+    }
+}
+
+#[test]
+fn project_review_clone_lookup_accepts_global_unqualified_nullary_calls() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let args = [
+        "check",
+        "--only=slop.duplicate-body",
+        "--strict-coverage",
+        "--format=json",
+    ];
+    let source = "int run();\nint first() { int i = run(); i = i + 1; return i * 2; }\nint second() { int j = run(); j = j + 1; return j * 2; }\n";
+    for contents in [source.to_owned(), source.replace("= run()", "= ::run()")] {
+        fs::write(dir.join("main.cpp"), contents).unwrap();
+        let report = json(dir, &args, 0);
+        assert_eq!(report["summary"]["findings"], 1);
+        assert_eq!(
+            report["findings"][0]["related_locations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
         );
     }
 }

@@ -1,5 +1,6 @@
 //! Direct-call lookup on a single complete preprocessing context.
 mod negation;
+pub(crate) mod project;
 mod scope;
 mod types;
 
@@ -13,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use tree_sitter::{Node, Tree};
 use types::Type;
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub struct Signature {
     /// Canonical namespace-qualified name, with no leading `::`.
     pub name: String,

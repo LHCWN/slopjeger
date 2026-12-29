@@ -2,6 +2,12 @@
 
 [Documentation](../README.md)
 
+## architecture.forbidden-dependency
+
+An observed include or resolved symbol dependency violates a configured directional policy. The finding identifies the source range, relation kind, component direction and dependency target. Calls and function references cite the selected declaration and any verified definition. Policy can forbid a direct call while allowing an include to the same component. Paths declared as adapters are outside the projection.
+
+Enable the rule with `slopjeger check . --only architecture.forbidden-dependency`. The report also includes concrete cycle witnesses for `architecture.cycle_kinds`. Candidate edges and paths with ambiguous component ownership receive coverage issues. A positional scan only emits primary findings in selected files. [Configuration](../configuration.md#project-checks) · [Project evidence](../validation/M2.md)
+
 ## Dependency-graph and semantic-policy checks
 
 | ID | Stage / facts | Rule / legitimate exceptions |

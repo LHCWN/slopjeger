@@ -19,6 +19,10 @@ slopjeger is a Rust workspace for source-only C++ linting. Start with the [roadm
 - Keep the frontend port focused on the routines a fixture needs. Preserve notices for adapted Pathologist code and update the [source inventory](crates/slopjeger-core/THIRD_PARTY.md). Check both dependency trees when changing a port or dependency.
 - Preserve stable rule IDs, exit codes and deterministic JSON. Update the [schema](docs/schemas/check-report-v1.schema.json), rule documentation and relevant fixtures when changing a supported contract.
 
+## Commit messages
+
+Describe the changes in the commit subject and body. Omit plan references, milestone names and IDs, phase numbers, and other planning details.
+
 ## Checks
 
 Start with the affected integration test. Land the acceptance fixture with the implementation and exercise successful, legitimate negative and unsupported inputs. For source-origin regressions, assert the exact original bytes and file as well as the analysis outcome.

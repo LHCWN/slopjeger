@@ -1,4 +1,7 @@
 use crate::config::{ActiveConfig, Severity};
+pub use crate::project::{
+    Carrier, Cohort, Cycle, Declaration, Edge, ObservedEdge, ProjectReport, Relation,
+};
 use crate::source::{Excluded, SourceRange};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -15,6 +18,8 @@ pub struct Report {
     pub suppressions: Vec<Suppression>,
     pub errors: Vec<ReportError>,
     pub summary: Summary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectReport>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -70,7 +75,7 @@ pub struct Finding {
     pub fingerprint: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Location {
     pub path: String,
     pub range: SourceRange,
@@ -121,6 +126,7 @@ impl Default for Report {
             suppressions: Vec::new(),
             errors: Vec::new(),
             summary: Summary::default(),
+            project: None,
         }
     }
 }

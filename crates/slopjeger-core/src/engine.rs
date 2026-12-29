@@ -5,6 +5,7 @@ use crate::config::{digest, Settings, MAX_WORKERS};
 use crate::diagnostic::{CoverageIssue, Finding, Location, Report, ReportError, Suppression};
 use crate::frontend::parse_cpp;
 use crate::frontend::preprocess::Preprocessor;
+use crate::project::{self, policy::Enabled, Fragment};
 use crate::rules::{self, Rule, Syntax};
 use crate::source::{display_path, Coordinates, Snapshot, SourceEntry};
 use std::collections::BTreeSet;
@@ -69,12 +70,13 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
     let local = rules::catalog()
         .iter()
         .any(|rule| rule.local.is_some() && settings.active.rules.contains_key(rule.id));
+    let project = Enabled::new(settings);
     report.coverage.excluded_files_or_directories = inventory.excluded.len();
     report.coverage.excluded = std::mem::take(&mut inventory.excluded);
     report.coverage.eligible_files = inventory.files.len();
     report.coverage.eligible_bytes = inventory.files.iter().map(|entry| entry.size).sum();
     report.coverage.empty_scope = inventory.files.is_empty();
-    let preprocessor = local.then(|| {
+    let preprocessor = (local || project.any()).then(|| {
         let preprocessor = Preprocessor::new(snapshot, &inventory);
         if options.partial_selection {
             preprocessor.with_context_paths(&settings.exclusions, &settings.active.extensions)
@@ -82,9 +84,18 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
             preprocessor
         }
     });
-    let analyze_file = |file| analyze(snapshot, file, settings, &selection, preprocessor.as_ref());
+    let analyze_file = |file: &SourceEntry| {
+        let preprocessor = preprocessor
+            .as_ref()
+            .filter(|_| local || project.for_path(settings, &file.path).any());
+        let mut record = analyze(snapshot, file, settings, &selection, preprocessor);
+        if !project.any() {
+            suppression::apply(settings, &mut record);
+        }
+        record
+    };
     let workers = options.workers.clamp(1, inventory.files.len().max(1));
-    let records = if workers == 1 {
+    let mut records = if workers == 1 {
         inventory.files.iter().map(analyze_file).collect()
     } else {
         let next = AtomicUsize::new(0);
@@ -106,7 +117,20 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
                 .collect::<Vec<_>>()
         })
     };
-    for record in records {
+    if project.any() {
+        analyze_project(
+            &mut records,
+            &inventory.files,
+            &mut report,
+            settings,
+            project,
+            options.partial_selection,
+        );
+    }
+    for mut record in records {
+        if project.any() {
+            suppression::apply(settings, &mut record);
+        }
         record.merge(&mut report);
     }
     report.findings.sort_unstable_by(|left, right| {
@@ -115,12 +139,14 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
             left.range.start_byte,
             left.range.end_byte,
             left.rule_id,
+            &left.fingerprint,
         )
             .cmp(&(
                 &right.path,
                 right.range.start_byte,
                 right.range.end_byte,
                 right.rule_id,
+                &right.fingerprint,
             ))
     });
     report.suppressions.sort_unstable_by(|left, right| {
@@ -145,7 +171,9 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
             (None, None) => (left.code, &left.message).cmp(&(right.code, &right.message)),
         });
     if settings.active.strict_coverage
-        && (report.coverage.skipped_files > 0 || report.coverage.partial_files > 0)
+        && (report.coverage.skipped_files > 0
+            || report.coverage.partial_files > 0
+            || project.conventions && options.partial_selection)
     {
         report.errors.push(ReportError {
             code: "strict_coverage",
@@ -155,6 +183,94 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
     }
     report.finish();
     report
+}
+
+fn analyze_project(
+    records: &mut [FileReport],
+    files: &[SourceEntry],
+    report: &mut Report,
+    settings: &Settings,
+    enabled: Enabled,
+    partial_selection: bool,
+) {
+    let indices = records
+        .iter()
+        .enumerate()
+        .map(|(index, record)| (record.path.clone(), index))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut family_complete = Vec::new();
+    if enabled.conventions {
+        let unavailable: Vec<_> = files
+            .iter()
+            .filter(|file| {
+                let record = &records[indices[&display_path(&file.path)]];
+                record.skipped
+                    || record
+                        .project
+                        .as_ref()
+                        .is_none_or(|fragment| !fragment.parsed_cleanly)
+            })
+            .collect();
+        family_complete.extend(settings.families.iter().map(|family| {
+            !partial_selection
+                && !unavailable.iter().any(|file| {
+                    family.paths.includes(&file.path)
+                        && !family.adapters.includes(&file.path)
+                        && !settings.gtest_paths.includes(&file.path)
+                })
+        }));
+    }
+    let mut fragments: Vec<_> = records
+        .iter_mut()
+        .filter_map(|record| record.project.take().map(|fragment| *fragment))
+        .collect();
+    report.coverage.stages.project_index = fragments.len();
+    let mut architecture_comments = Vec::new();
+    for fragment in &mut fragments {
+        let index = indices[fragment.entry()];
+        for (reason, location) in std::mem::take(&mut fragment.issues) {
+            records[index].issue(reason, Some(location));
+        }
+        if !fragment.architecture_comments.is_empty() {
+            architecture_comments.push((
+                fragment.entry().to_owned(),
+                std::mem::take(&mut fragment.architecture_comments),
+            ));
+        }
+    }
+    if partial_selection && enabled.conventions {
+        if let Some(record) = records.iter_mut().min_by(|a, b| a.path.cmp(&b.path)) {
+            record.reasons.insert("incomplete_project_scope");
+        }
+    }
+    let complete = !partial_selection
+        && records
+            .iter()
+            .all(|record| !record.skipped && record.reasons.is_empty() && record.issues.is_empty());
+    let analysis = project::finish(
+        fragments,
+        settings,
+        enabled,
+        complete,
+        &family_complete,
+        &indices.keys().cloned().collect(),
+    );
+    report.project = Some(analysis.report);
+    for (entry, site) in analysis.overlaps {
+        records[indices[&entry]].issue("ambiguous_component", Some(site));
+    }
+    for finding in analysis.findings {
+        if let Some(&index) = indices.get(&finding.path) {
+            records[index].findings.push(finding);
+        }
+    }
+    suppression::apply_architecture(
+        records,
+        &indices,
+        architecture_comments,
+        analysis.architecture,
+        report,
+    );
 }
 
 fn coverage_issue_key(issue: &CoverageIssue) -> (&str, &str, Option<(&str, usize, usize)>) {
@@ -173,6 +289,7 @@ struct FileReport {
     size: u64,
     parsed: bool,
     preprocessed: bool,
+    project: Option<Box<Fragment>>,
     skipped: bool,
     reasons: BTreeSet<&'static str>,
     issues: Vec<CoverageIssue>,
@@ -250,6 +367,7 @@ fn analyze(
         size: entry.size,
         parsed: false,
         preprocessed: false,
+        project: None,
         skipped: false,
         reasons: BTreeSet::new(),
         issues: Vec::new(),
@@ -295,7 +413,6 @@ fn analyze(
             semantic_parsed,
         );
     }
-    suppression::apply(settings, &mut result);
     result
 }
 
@@ -379,7 +496,11 @@ fn analyze_syntax(
         if node.kind() == "comment" {
             suppression::collect(node.byte_range(), text, &coordinates, result, |id| {
                 !semantic_parsed
-                    || id.is_some_and(|id| rules::get(id).is_some_and(|rule| rule.local.is_none()))
+                    || id.is_some_and(|id| {
+                        rules::get(id).is_some_and(|rule| {
+                            rule.local.is_none() && !project::policy::is_project_rule(id)
+                        })
+                    })
             });
             continue;
         }

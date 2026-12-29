@@ -24,6 +24,8 @@ struct Cli {
 enum Command {
     /// Check a source tree or selected paths.
     Check(Check),
+    /// Review observed error conventions for configured operation families.
+    Conventions(Conventions),
     /// List registered checks.
     Rules,
     /// Explain one registered check.
@@ -67,6 +69,24 @@ struct Check {
     workers: u32,
 }
 
+#[derive(clap::Args)]
+struct Conventions {
+    /// Root containing the source tree and project policy.
+    #[arg(long, default_value = ".")]
+    root: PathBuf,
+    /// Limit observations to these paths, relative to the scan root.
+    paths: Vec<PathBuf>,
+    /// Select the report format.
+    #[arg(long, value_enum, default_value = "text")]
+    format: Format,
+    /// Fail when a configured family cannot be reviewed across the full scope.
+    #[arg(long)]
+    strict_coverage: bool,
+    /// Number of parser workers (1–32).
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=MAX_WORKERS as i64))]
+    workers: u32,
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(code) => ExitCode::from(code),
@@ -87,10 +107,11 @@ fn run() -> io::Result<u8> {
             return Ok(0);
         }
         Err(error) if requests_json(&args) => {
-            return output::report(
-                &Report::failed("invalid_request", error.to_string()),
-                Format::Json,
-            );
+            let mut report = Report::failed("invalid_request", error.to_string());
+            if args.get(1).is_some_and(|command| command == "conventions") {
+                report.mode = "conventions";
+            }
+            return output::report(&report, Format::Json);
         }
         Err(error) => {
             error.print()?;
@@ -99,6 +120,21 @@ fn run() -> io::Result<u8> {
     };
     match cli.command {
         Command::Check(request) => output::report(&check(&request), request.format),
+        Command::Conventions(request) => {
+            let mut report = check(&Check {
+                root: request.root,
+                paths: request.paths,
+                format: request.format,
+                only: vec!["errors.inconsistent-strategy".into()],
+                profile: None,
+                fail_on: None,
+                strict_coverage: request.strict_coverage,
+                max_file_bytes: None,
+                workers: request.workers,
+            });
+            report.mode = "conventions";
+            output::report(&report, request.format)
+        }
         Command::Rules => {
             let mut stdout = io::stdout().lock();
             for rule in rules::catalog() {
@@ -126,7 +162,9 @@ fn run() -> io::Result<u8> {
 }
 
 fn requests_json(args: &[OsString]) -> bool {
-    if args.get(1).map(OsString::as_os_str) != Some(OsStr::new("check")) {
+    if !args.get(1).map(OsString::as_os_str).is_some_and(|command| {
+        command == OsStr::new("check") || command == OsStr::new("conventions")
+    }) {
         return false;
     }
     let mut args = args.iter().skip(2).take_while(|arg| *arg != "--");

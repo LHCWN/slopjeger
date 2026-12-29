@@ -1,0 +1,1250 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "mode": "check",
+  "config_digest": "e90578bb78329116d9ed64d0e3b764eb9b42c484b7c01f4c13554cf501166cfd",
+  "active_config": {
+    "profile": "slop",
+    "fail_on": "warning",
+    "strict_coverage": false,
+    "max_file_bytes": 4000000,
+    "extensions": [
+      "c",
+      "cc",
+      "cpp",
+      "cxx",
+      "h",
+      "hh",
+      "hpp",
+      "hxx",
+      "inl",
+      "ipp",
+      "tpp"
+    ],
+    "cpp_standard": "unknown",
+    "exclude": [],
+    "gtest_paths": [],
+    "rules": {
+      "architecture.forbidden-dependency": {
+        "blocking": false
+      }
+    },
+    "architecture": {
+      "components": [
+        {
+          "name": "app",
+          "paths": [
+            "app/**"
+          ]
+        },
+        {
+          "name": "store",
+          "paths": [
+            "api/**",
+            "store/**"
+          ]
+        }
+      ],
+      "forbidden_edges": [
+        {
+          "from": "app",
+          "to": "store",
+          "kinds": [
+            "direct_call"
+          ]
+        }
+      ],
+      "cycle_kinds": [
+        "direct_call"
+      ],
+      "adapters": [
+        "app/adapter.cpp"
+      ]
+    }
+  },
+  "coverage": {
+    "complete": false,
+    "scope": "project",
+    "empty_scope": false,
+    "eligible_files": 6,
+    "analyzed_files": 5,
+    "partial_files": 1,
+    "skipped_files": 0,
+    "eligible_bytes": 788,
+    "analyzed_bytes": 448,
+    "partial_bytes": 340,
+    "skipped_bytes": 0,
+    "excluded_files_or_directories": 0,
+    "excluded": [],
+    "issues": [
+      {
+        "path": "app/main.cpp",
+        "reason": "unresolved_project_edge",
+        "bytes": 340,
+        "location": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 266,
+            "end_byte": 289,
+            "start": {
+              "line": 13,
+              "column": 31
+            },
+            "end": {
+              "line": 13,
+              "column": 54
+            }
+          }
+        }
+      }
+    ],
+    "stages": {
+      "raw_parse": 0,
+      "preprocessing": 6,
+      "project_index": 6,
+      "git": 0
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "architecture.forbidden-dependency",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "app/main.cpp",
+      "range": {
+        "start_byte": 216,
+        "end_byte": 231,
+        "start": {
+          "line": 10,
+          "column": 12
+        },
+        "end": {
+          "line": 10,
+          "column": 27
+        }
+      },
+      "message": "This dependency violates the configured component policy.",
+      "evidence": [
+        "direct_call: app -> store",
+        "Dependency target: store/read.cpp"
+      ],
+      "related_locations": [
+        {
+          "path": "api/store.hpp",
+          "range": {
+            "start_byte": 48,
+            "end_byte": 59,
+            "start": {
+              "line": 4,
+              "column": 1
+            },
+            "end": {
+              "line": 4,
+              "column": 12
+            }
+          },
+          "role": "selected_declaration"
+        },
+        {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 105,
+            "end_byte": 115,
+            "start": {
+              "line": 5,
+              "column": 1
+            },
+            "end": {
+              "line": 5,
+              "column": 11
+            }
+          },
+          "role": "selected_definition"
+        }
+      ],
+      "suggestion": "Check whether this dependency should go through a declared adapter.",
+      "legitimate_if": "The policy explicitly permits this direction and relation.",
+      "fingerprint": "ea10e9fb3de43b81745335375d679faee90470421af4b275c629ff87510e7513"
+    },
+    {
+      "rule_id": "architecture.forbidden-dependency",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "app/main.cpp",
+      "range": {
+        "start_byte": 317,
+        "end_byte": 336,
+        "start": {
+          "line": 14,
+          "column": 25
+        },
+        "end": {
+          "line": 14,
+          "column": 44
+        }
+      },
+      "message": "This dependency violates the configured component policy.",
+      "evidence": [
+        "direct_call: app -> store",
+        "Dependency target: api/store.hpp"
+      ],
+      "related_locations": [
+        {
+          "path": "api/store.hpp",
+          "range": {
+            "start_byte": 60,
+            "end_byte": 75,
+            "start": {
+              "line": 5,
+              "column": 1
+            },
+            "end": {
+              "line": 5,
+              "column": 16
+            }
+          },
+          "role": "selected_declaration"
+        }
+      ],
+      "suggestion": "Check whether this dependency should go through a declared adapter.",
+      "legitimate_if": "The policy explicitly permits this direction and relation.",
+      "fingerprint": "7f02ae82ae07223b20c0d4b662d36c55a9030419a9e0f69fcc658e4e8d7c4952"
+    }
+  ],
+  "suppressions": [],
+  "errors": [],
+  "summary": {
+    "findings": 2,
+    "blocking_findings": 0,
+    "suppressed_findings": 0,
+    "stale_suppressions": 0,
+    "skip_reasons": {},
+    "exit_code": 0
+  },
+  "project": {
+    "complete": false,
+    "declarations": [
+      {
+        "signature": {
+          "name": "adapter",
+          "parameters": [],
+          "result": "int"
+        },
+        "site": {
+          "path": "app/adapter.cpp",
+          "range": {
+            "start_byte": 28,
+            "end_byte": 41,
+            "start": {
+              "line": 2,
+              "column": 1
+            },
+            "end": {
+              "line": 2,
+              "column": 14
+            }
+          }
+        },
+        "definition": true
+      },
+      {
+        "signature": {
+          "name": "app::mirror",
+          "parameters": [],
+          "result": "int"
+        },
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 97,
+            "end_byte": 109,
+            "start": {
+              "line": 5,
+              "column": 17
+            },
+            "end": {
+              "line": 5,
+              "column": 29
+            }
+          }
+        },
+        "definition": true
+      },
+      {
+        "signature": {
+          "name": "app::mirror",
+          "parameters": [],
+          "result": "int"
+        },
+        "site": {
+          "path": "app/ops.hpp",
+          "range": {
+            "start_byte": 29,
+            "end_byte": 42,
+            "start": {
+              "line": 3,
+              "column": 1
+            },
+            "end": {
+              "line": 3,
+              "column": 14
+            }
+          }
+        },
+        "definition": false
+      },
+      {
+        "signature": {
+          "name": "entry",
+          "parameters": [
+            "store::Token"
+          ],
+          "result": "int"
+        },
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 127,
+            "end_byte": 150,
+            "start": {
+              "line": 7,
+              "column": 1
+            },
+            "end": {
+              "line": 7,
+              "column": 24
+            }
+          }
+        },
+        "definition": true
+      },
+      {
+        "signature": {
+          "name": "local",
+          "parameters": [],
+          "result": "int"
+        },
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 48,
+            "end_byte": 66,
+            "start": {
+              "line": 4,
+              "column": 1
+            },
+            "end": {
+              "line": 4,
+              "column": 19
+            }
+          }
+        },
+        "definition": true,
+        "internal_entry": "app/main.cpp"
+      },
+      {
+        "signature": {
+          "name": "local",
+          "parameters": [],
+          "result": "int"
+        },
+        "site": {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 54,
+            "end_byte": 72,
+            "start": {
+              "line": 3,
+              "column": 1
+            },
+            "end": {
+              "line": 3,
+              "column": 19
+            }
+          }
+        },
+        "definition": true,
+        "internal_entry": "store/read.cpp"
+      },
+      {
+        "signature": {
+          "name": "separate",
+          "parameters": [],
+          "result": "int"
+        },
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 293,
+            "end_byte": 307,
+            "start": {
+              "line": 14,
+              "column": 1
+            },
+            "end": {
+              "line": 14,
+              "column": 15
+            }
+          }
+        },
+        "definition": true
+      },
+      {
+        "signature": {
+          "name": "store::ambiguous",
+          "parameters": [
+            "bool"
+          ],
+          "result": "int"
+        },
+        "site": {
+          "path": "api/store.hpp",
+          "range": {
+            "start_byte": 96,
+            "end_byte": 116,
+            "start": {
+              "line": 7,
+              "column": 1
+            },
+            "end": {
+              "line": 7,
+              "column": 21
+            }
+          }
+        },
+        "definition": false
+      },
+      {
+        "signature": {
+          "name": "store::ambiguous",
+          "parameters": [
+            "int"
+          ],
+          "result": "int"
+        },
+        "site": {
+          "path": "api/store.hpp",
+          "range": {
+            "start_byte": 76,
+            "end_byte": 95,
+            "start": {
+              "line": 6,
+              "column": 1
+            },
+            "end": {
+              "line": 6,
+              "column": 20
+            }
+          }
+        },
+        "definition": false
+      },
+      {
+        "signature": {
+          "name": "store::detached",
+          "parameters": [],
+          "result": "int"
+        },
+        "site": {
+          "path": "api/store.hpp",
+          "range": {
+            "start_byte": 60,
+            "end_byte": 75,
+            "start": {
+              "line": 5,
+              "column": 1
+            },
+            "end": {
+              "line": 5,
+              "column": 16
+            }
+          }
+        },
+        "definition": false
+      },
+      {
+        "signature": {
+          "name": "store::detached",
+          "parameters": [],
+          "result": "int"
+        },
+        "site": {
+          "path": "elsewhere/detached.cpp",
+          "range": {
+            "start_byte": 18,
+            "end_byte": 32,
+            "start": {
+              "line": 1,
+              "column": 19
+            },
+            "end": {
+              "line": 1,
+              "column": 33
+            }
+          }
+        },
+        "definition": true
+      },
+      {
+        "signature": {
+          "name": "store::read",
+          "parameters": [],
+          "result": "int"
+        },
+        "site": {
+          "path": "api/store.hpp",
+          "range": {
+            "start_byte": 48,
+            "end_byte": 59,
+            "start": {
+              "line": 4,
+              "column": 1
+            },
+            "end": {
+              "line": 4,
+              "column": 12
+            }
+          }
+        },
+        "definition": false
+      },
+      {
+        "signature": {
+          "name": "store::read",
+          "parameters": [],
+          "result": "int"
+        },
+        "site": {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 105,
+            "end_byte": 115,
+            "start": {
+              "line": 5,
+              "column": 1
+            },
+            "end": {
+              "line": 5,
+              "column": 11
+            }
+          }
+        },
+        "definition": true
+      },
+      {
+        "signature": {
+          "name": "unknown",
+          "parameters": [
+            "int"
+          ],
+          "result": "int"
+        },
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 236,
+            "end_byte": 256,
+            "start": {
+              "line": 13,
+              "column": 1
+            },
+            "end": {
+              "line": 13,
+              "column": 21
+            }
+          }
+        },
+        "definition": true
+      }
+    ],
+    "edges": [
+      {
+        "kind": "include",
+        "site": {
+          "path": "app/adapter.cpp",
+          "range": {
+            "start_byte": 9,
+            "end_byte": 27,
+            "start": {
+              "line": 1,
+              "column": 10
+            },
+            "end": {
+              "line": 1,
+              "column": 28
+            }
+          }
+        },
+        "target_path": "api/store.hpp",
+        "resolution": "resolved",
+        "contexts": [
+          "app/adapter.cpp"
+        ]
+      },
+      {
+        "kind": "include",
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 9,
+            "end_byte": 27,
+            "start": {
+              "line": 1,
+              "column": 10
+            },
+            "end": {
+              "line": 1,
+              "column": 28
+            }
+          }
+        },
+        "target_path": "api/store.hpp",
+        "resolution": "resolved",
+        "contexts": [
+          "app/main.cpp"
+        ]
+      },
+      {
+        "kind": "include",
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 37,
+            "end_byte": 46,
+            "start": {
+              "line": 2,
+              "column": 10
+            },
+            "end": {
+              "line": 2,
+              "column": 19
+            }
+          }
+        },
+        "target_path": "app/ops.hpp",
+        "resolution": "resolved",
+        "contexts": [
+          "app/main.cpp"
+        ]
+      },
+      {
+        "kind": "include",
+        "site": {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 9,
+            "end_byte": 27,
+            "start": {
+              "line": 1,
+              "column": 10
+            },
+            "end": {
+              "line": 1,
+              "column": 28
+            }
+          }
+        },
+        "target_path": "api/store.hpp",
+        "resolution": "resolved",
+        "contexts": [
+          "store/read.cpp"
+        ]
+      },
+      {
+        "kind": "include",
+        "site": {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 37,
+            "end_byte": 53,
+            "start": {
+              "line": 2,
+              "column": 10
+            },
+            "end": {
+              "line": 2,
+              "column": 26
+            }
+          }
+        },
+        "target_path": "app/ops.hpp",
+        "resolution": "resolved",
+        "contexts": [
+          "store/read.cpp"
+        ]
+      },
+      {
+        "kind": "direct_call",
+        "site": {
+          "path": "app/adapter.cpp",
+          "range": {
+            "start_byte": 51,
+            "end_byte": 66,
+            "start": {
+              "line": 2,
+              "column": 24
+            },
+            "end": {
+              "line": 2,
+              "column": 39
+            }
+          }
+        },
+        "source_declaration": {
+          "path": "app/adapter.cpp",
+          "range": {
+            "start_byte": 28,
+            "end_byte": 41,
+            "start": {
+              "line": 2,
+              "column": 1
+            },
+            "end": {
+              "line": 2,
+              "column": 14
+            }
+          }
+        },
+        "target_path": "api/store.hpp",
+        "selected_declaration": {
+          "path": "api/store.hpp",
+          "range": {
+            "start_byte": 48,
+            "end_byte": 59,
+            "start": {
+              "line": 4,
+              "column": 1
+            },
+            "end": {
+              "line": 4,
+              "column": 12
+            }
+          }
+        },
+        "resolution": "resolved",
+        "definition": {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 105,
+            "end_byte": 115,
+            "start": {
+              "line": 5,
+              "column": 1
+            },
+            "end": {
+              "line": 5,
+              "column": 11
+            }
+          }
+        },
+        "contexts": [
+          "app/adapter.cpp"
+        ]
+      },
+      {
+        "kind": "direct_call",
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 194,
+            "end_byte": 203,
+            "start": {
+              "line": 9,
+              "column": 5
+            },
+            "end": {
+              "line": 9,
+              "column": 14
+            }
+          }
+        },
+        "source_declaration": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 127,
+            "end_byte": 150,
+            "start": {
+              "line": 7,
+              "column": 1
+            },
+            "end": {
+              "line": 7,
+              "column": 24
+            }
+          }
+        },
+        "target_path": "app/main.cpp",
+        "selected_declaration": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 48,
+            "end_byte": 66,
+            "start": {
+              "line": 4,
+              "column": 1
+            },
+            "end": {
+              "line": 4,
+              "column": 19
+            }
+          }
+        },
+        "resolution": "resolved",
+        "internal_entry": "app/main.cpp",
+        "contexts": [
+          "app/main.cpp"
+        ]
+      },
+      {
+        "kind": "direct_call",
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 216,
+            "end_byte": 231,
+            "start": {
+              "line": 10,
+              "column": 12
+            },
+            "end": {
+              "line": 10,
+              "column": 27
+            }
+          }
+        },
+        "source_declaration": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 127,
+            "end_byte": 150,
+            "start": {
+              "line": 7,
+              "column": 1
+            },
+            "end": {
+              "line": 7,
+              "column": 24
+            }
+          }
+        },
+        "target_path": "api/store.hpp",
+        "selected_declaration": {
+          "path": "api/store.hpp",
+          "range": {
+            "start_byte": 48,
+            "end_byte": 59,
+            "start": {
+              "line": 4,
+              "column": 1
+            },
+            "end": {
+              "line": 4,
+              "column": 12
+            }
+          }
+        },
+        "resolution": "resolved",
+        "definition": {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 105,
+            "end_byte": 115,
+            "start": {
+              "line": 5,
+              "column": 1
+            },
+            "end": {
+              "line": 5,
+              "column": 11
+            }
+          }
+        },
+        "contexts": [
+          "app/main.cpp"
+        ]
+      },
+      {
+        "kind": "direct_call",
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 266,
+            "end_byte": 289,
+            "start": {
+              "line": 13,
+              "column": 31
+            },
+            "end": {
+              "line": 13,
+              "column": 54
+            }
+          }
+        },
+        "source_declaration": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 236,
+            "end_byte": 256,
+            "start": {
+              "line": 13,
+              "column": 1
+            },
+            "end": {
+              "line": 13,
+              "column": 21
+            }
+          }
+        },
+        "candidates": [
+          {
+            "path": "api/store.hpp",
+            "range": {
+              "start_byte": 76,
+              "end_byte": 95,
+              "start": {
+                "line": 6,
+                "column": 1
+              },
+              "end": {
+                "line": 6,
+                "column": 20
+              }
+            }
+          },
+          {
+            "path": "api/store.hpp",
+            "range": {
+              "start_byte": 96,
+              "end_byte": 116,
+              "start": {
+                "line": 7,
+                "column": 1
+              },
+              "end": {
+                "line": 7,
+                "column": 21
+              }
+            }
+          }
+        ],
+        "resolution": "candidate",
+        "contexts": [
+          "app/main.cpp"
+        ]
+      },
+      {
+        "kind": "direct_call",
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 317,
+            "end_byte": 336,
+            "start": {
+              "line": 14,
+              "column": 25
+            },
+            "end": {
+              "line": 14,
+              "column": 44
+            }
+          }
+        },
+        "source_declaration": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 293,
+            "end_byte": 307,
+            "start": {
+              "line": 14,
+              "column": 1
+            },
+            "end": {
+              "line": 14,
+              "column": 15
+            }
+          }
+        },
+        "target_path": "api/store.hpp",
+        "selected_declaration": {
+          "path": "api/store.hpp",
+          "range": {
+            "start_byte": 60,
+            "end_byte": 75,
+            "start": {
+              "line": 5,
+              "column": 1
+            },
+            "end": {
+              "line": 5,
+              "column": 16
+            }
+          }
+        },
+        "resolution": "resolved",
+        "contexts": [
+          "app/main.cpp"
+        ]
+      },
+      {
+        "kind": "direct_call",
+        "site": {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 122,
+            "end_byte": 131,
+            "start": {
+              "line": 6,
+              "column": 5
+            },
+            "end": {
+              "line": 6,
+              "column": 14
+            }
+          }
+        },
+        "source_declaration": {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 105,
+            "end_byte": 115,
+            "start": {
+              "line": 5,
+              "column": 1
+            },
+            "end": {
+              "line": 5,
+              "column": 11
+            }
+          }
+        },
+        "target_path": "store/read.cpp",
+        "selected_declaration": {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 54,
+            "end_byte": 72,
+            "start": {
+              "line": 3,
+              "column": 1
+            },
+            "end": {
+              "line": 3,
+              "column": 19
+            }
+          }
+        },
+        "resolution": "resolved",
+        "internal_entry": "store/read.cpp",
+        "contexts": [
+          "store/read.cpp"
+        ]
+      },
+      {
+        "kind": "direct_call",
+        "site": {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 144,
+            "end_byte": 159,
+            "start": {
+              "line": 7,
+              "column": 12
+            },
+            "end": {
+              "line": 7,
+              "column": 27
+            }
+          }
+        },
+        "source_declaration": {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 105,
+            "end_byte": 115,
+            "start": {
+              "line": 5,
+              "column": 1
+            },
+            "end": {
+              "line": 5,
+              "column": 11
+            }
+          }
+        },
+        "target_path": "app/ops.hpp",
+        "selected_declaration": {
+          "path": "app/ops.hpp",
+          "range": {
+            "start_byte": 29,
+            "end_byte": 42,
+            "start": {
+              "line": 3,
+              "column": 1
+            },
+            "end": {
+              "line": 3,
+              "column": 14
+            }
+          }
+        },
+        "resolution": "resolved",
+        "definition": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 97,
+            "end_byte": 109,
+            "start": {
+              "line": 5,
+              "column": 17
+            },
+            "end": {
+              "line": 5,
+              "column": 29
+            }
+          }
+        },
+        "contexts": [
+          "store/read.cpp"
+        ]
+      },
+      {
+        "kind": "function_reference",
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 174,
+            "end_byte": 188,
+            "start": {
+              "line": 8,
+              "column": 22
+            },
+            "end": {
+              "line": 8,
+              "column": 36
+            }
+          }
+        },
+        "source_declaration": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 127,
+            "end_byte": 150,
+            "start": {
+              "line": 7,
+              "column": 1
+            },
+            "end": {
+              "line": 7,
+              "column": 24
+            }
+          }
+        },
+        "target_path": "api/store.hpp",
+        "selected_declaration": {
+          "path": "api/store.hpp",
+          "range": {
+            "start_byte": 48,
+            "end_byte": 59,
+            "start": {
+              "line": 4,
+              "column": 1
+            },
+            "end": {
+              "line": 4,
+              "column": 12
+            }
+          }
+        },
+        "resolution": "resolved",
+        "definition": {
+          "path": "store/read.cpp",
+          "range": {
+            "start_byte": 105,
+            "end_byte": 115,
+            "start": {
+              "line": 5,
+              "column": 1
+            },
+            "end": {
+              "line": 5,
+              "column": 11
+            }
+          }
+        },
+        "contexts": [
+          "app/main.cpp"
+        ]
+      },
+      {
+        "kind": "type_use",
+        "site": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 137,
+            "end_byte": 149,
+            "start": {
+              "line": 7,
+              "column": 11
+            },
+            "end": {
+              "line": 7,
+              "column": 23
+            }
+          }
+        },
+        "source_declaration": {
+          "path": "app/main.cpp",
+          "range": {
+            "start_byte": 127,
+            "end_byte": 150,
+            "start": {
+              "line": 7,
+              "column": 1
+            },
+            "end": {
+              "line": 7,
+              "column": 24
+            }
+          }
+        },
+        "target_path": "api/store.hpp",
+        "selected_declaration": {
+          "path": "api/store.hpp",
+          "range": {
+            "start_byte": 38,
+            "end_byte": 43,
+            "start": {
+              "line": 3,
+              "column": 8
+            },
+            "end": {
+              "line": 3,
+              "column": 13
+            }
+          }
+        },
+        "resolution": "resolved",
+        "contexts": [
+          "app/main.cpp"
+        ]
+      }
+    ],
+    "cycles": [
+      {
+        "components": [
+          "app",
+          "store",
+          "app"
+        ],
+        "edges": [
+          7,
+          11
+        ]
+      }
+    ]
+  }
+}

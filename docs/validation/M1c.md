@@ -30,7 +30,7 @@ golden="$PWD/crates/slopjeger-cli/tests/fixtures/golden/local-rules.json"
 demo="$(mktemp -d)"
 cp "$fixture/api.hpp" "$fixture/main.cpp" "$fixture/gtest.cpp" "$demo/"
 cp "$fixture/policy.toml" "$demo/.slopjeger.toml"
-rule_ids="$("$binary" rules | cut -f1 | paste -sd, -)"
+rule_ids="bug.branch-clone,bug.empty-catch,bug.chained-comparison,simplify.redundant-return,tests.trivial-assertion,errors.lossy-conversion,errors.failure-as-success,errors.mixed-domain-channels,errors.ignored-result,slop.placeholder-success"
 (cd "$demo" && env -i PATH= "$binary" check . --only "$rule_ids" --strict-coverage --format json) > "$demo/report.json"
 cmp "$demo/report.json" "$golden"
 ```
@@ -70,4 +70,4 @@ The review tests cover recovery in logger defaults, strict coverage for unresolv
 
 The Linux run passed 94 workspace tests, formatting, Clippy, eight JSON schema checks and the diff check. The two locked dependency trees contain no Pathologist, specialized IR or SQLite crates. G++ 13.3 accepted the common fixture in C++23 using the actual standard headers and a test macro shim. Its only warning on the fixture was the intentional discarded `[[nodiscard]]` result.
 
-The maintainer confirmed hosted CI for the preceding M1b increment at commit `783b842`. Hosted CI, Windows and Rust 1.90 evidence for M1c remains pending.
+The maintainer confirmed hosted CI for the preceding M1b increment at commit `783b842`. The maintainer also confirmed hosted CI for M1c after commit `5f0b96d`.
