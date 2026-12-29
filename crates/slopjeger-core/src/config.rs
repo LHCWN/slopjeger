@@ -1,8 +1,11 @@
+use crate::frontend::{lookup::Signature, preprocess::Context};
+use crate::models::{Contract, Registry};
 use crate::rules;
 use crate::source::Exclusions;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 pub const POLICY_FILE_BYTES: u64 = 1_000_000;
 pub const MAX_FILE_BYTES: u64 = u32::MAX as u64 - 1;
@@ -62,6 +65,49 @@ struct Config {
     scan: Scan,
     lint: Lint,
     rules: BTreeMap<String, RulePolicy>,
+    frontend: Frontend,
+    models: Models,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Frontend {
+    include_paths: Vec<String>,
+    defines: Vec<String>,
+}
+
+impl Frontend {
+    fn is_empty(&self) -> bool {
+        self.include_paths.is_empty() && self.defines.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Models {
+    functions: Vec<FunctionModel>,
+}
+
+impl Models {
+    fn is_empty(&self) -> bool {
+        self.functions.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct FunctionModel {
+    name: String,
+    parameter_types: Vec<String>,
+    result_type: String,
+    contract: StatusContract,
+    success: i32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum StatusContract {
+    Status,
 }
 
 #[derive(Debug, Deserialize)]
@@ -124,6 +170,10 @@ pub struct ActiveConfig {
     exclude: Vec<String>,
     gtest_paths: Vec<String>,
     pub(crate) rules: BTreeMap<&'static str, ActiveRule>,
+    #[serde(skip_serializing_if = "Frontend::is_empty")]
+    frontend: Frontend,
+    #[serde(skip_serializing_if = "Models::is_empty")]
+    models: Models,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -136,6 +186,8 @@ pub struct Settings {
     pub(crate) active: ActiveConfig,
     pub(crate) exclusions: Exclusions,
     pub(crate) gtest_paths: Exclusions,
+    pub(crate) context: Context,
+    pub(crate) registry: Registry,
 }
 
 impl Settings {
@@ -152,9 +204,9 @@ impl Settings {
         for rule in rules::catalog() {
             let policy = config.rules.get(rule.id);
             let selected = if overrides.only.is_empty() {
-                policy
-                    .and_then(|policy| policy.enabled)
-                    .unwrap_or(profile != Profile::Minimal || rule.minimal)
+                policy.and_then(|policy| policy.enabled).unwrap_or(
+                    rule.syntax.is_some() && (profile != Profile::Minimal || rule.minimal),
+                )
             } else {
                 overrides.only.iter().any(|id| id == rule.id)
             };
@@ -212,6 +264,28 @@ impl Settings {
         gtest_paths.sort_unstable();
         gtest_paths.dedup();
         let gtest_matcher = Exclusions::new(&gtest_paths)?;
+        let mut frontend = config.frontend;
+        frontend.defines.sort_unstable();
+        let paths = frontend
+            .include_paths
+            .iter()
+            .map(PathBuf::from)
+            .collect::<Vec<_>>();
+        let context = Context::new(&paths, &frontend.defines)
+            .map_err(|error| format!("frontend configuration: {error}"))?;
+        let registry = Registry::new(config.models.functions.iter().map(|model| {
+            (
+                Signature {
+                    name: model.name.clone(),
+                    parameters: model.parameter_types.clone(),
+                    result: model.result_type.clone(),
+                },
+                Contract::Status {
+                    success: model.success,
+                },
+            )
+        }))
+        .map_err(|error| format!("invalid models.functions entry: {error:?}"))?;
         Ok(Self {
             active: ActiveConfig {
                 profile,
@@ -223,9 +297,13 @@ impl Settings {
                 exclude,
                 gtest_paths,
                 rules: enabled,
+                frontend,
+                models: config.models,
             },
             exclusions,
             gtest_paths: gtest_matcher,
+            context,
+            registry,
         })
     }
 }

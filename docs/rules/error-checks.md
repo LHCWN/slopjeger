@@ -7,10 +7,12 @@
 **errors.lossy-conversion (M1b):** on a recognized expected failure path, returns empty optional or generic status without preserving the typed payload in the return contract.
 
 ```cpp
+namespace io {
 std::expected<Config, LoadError> parseConfig(Path const&);
+}
 
 std::optional<Config> loadConfig(Path const& path) {
-    auto result = parseConfig(path);
+    auto result = io::parseConfig(path);
     if (!result)
         return std::nullopt;  // Review: failure converted into absence.
     return std::move(*result);
@@ -18,6 +20,10 @@ std::optional<Config> loadConfig(Path const& path) {
 ```
 
 Report the observable loss in the outward contract, not a proven bug. A documented absence-only adapter is legitimate. Do not prescribe an ABI/signature change. If the actual API needs absence and error, recommend considering a carrier such as expected<optional<T>, E>, given project C++ standard/support.
+
+Select `--only errors.lossy-conversion` or enable the advisory check in [project policy](../configuration.md). The supported binding is a single `auto` local initialized by a resolved qualified call in a global free function. Its next statement tests `!result` or `!result.has_value()` and returns from the failure branch. Recognized outputs are `std::nullopt` or `{}` for `std::optional`, and a literal failure value for an exactly modeled integer or Boolean status. The finding shows the original return, binding, failure guard and selected declaration. Forwarding macros also show their original invocation and replacement list.
+
+An optional overload handles absence and leaves this check quiet. Ambiguous or missing overloads, an unresolved output contract, and intervening statements that could alter the binding produce partial coverage when the check recognizes a candidate. For `!result`, the check considers operator declarations visible at the guard through ordinary and argument-dependent lookup. The `.has_value()` guard tests a Boolean directly. A configured success literal, including one written with a decimal macro, leaves this check quiet. Statement sequences inside functions or lambdas nested in the outer body are outside this check's scope. The [validation report](../validation/M1b.md) shows the different JSON outcomes.
 
 **errors.failure-as-success (M1c):** in a failure branch of a recognized contract, return success with no visible recovery. This includes catch/log/return-success as a single rule with reason subtype, avoiding duplicate warnings.
 

@@ -1,8 +1,10 @@
+mod semantic;
 mod suppression;
 
 use crate::config::{digest, Settings, MAX_WORKERS};
 use crate::diagnostic::{CoverageIssue, Finding, Location, Report, ReportError, Suppression};
 use crate::frontend::parse_cpp;
+use crate::frontend::preprocess::Preprocessor;
 use crate::rules::{self, Rule, Syntax};
 use crate::source::{display_path, Coordinates, Snapshot, SourceEntry};
 use std::collections::BTreeSet;
@@ -60,41 +62,48 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
     inventory
         .excluded
         .sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    let selection: Vec<_> = rules::catalog()
+        .iter()
+        .filter(|rule| rule.syntax.is_some() && settings.active.rules.contains_key(rule.id))
+        .collect();
+    let local = settings
+        .active
+        .rules
+        .contains_key(rules::lossy_conversion::ID);
     report.coverage.excluded_files_or_directories = inventory.excluded.len();
-    report.coverage.excluded = inventory.excluded;
+    report.coverage.excluded = std::mem::take(&mut inventory.excluded);
     report.coverage.eligible_files = inventory.files.len();
     report.coverage.eligible_bytes = inventory.files.iter().map(|entry| entry.size).sum();
     report.coverage.empty_scope = inventory.files.is_empty();
-
-    let selection: Vec<_> = rules::catalog()
-        .iter()
-        .filter(|rule| settings.active.rules.contains_key(rule.id))
-        .collect();
+    let preprocessor = local.then(|| {
+        let preprocessor = Preprocessor::new(snapshot, &inventory);
+        if options.partial_selection {
+            preprocessor.with_context_paths(&settings.exclusions, &settings.active.extensions)
+        } else {
+            preprocessor
+        }
+    });
+    let analyze_file = |file| analyze(snapshot, file, settings, &selection, preprocessor.as_ref());
     let workers = options.workers.clamp(1, inventory.files.len().max(1));
     let records = if workers == 1 {
-        inventory
-            .files
-            .iter()
-            .map(|file| analyze(snapshot, file, settings, &selection))
-            .collect()
+        inventory.files.iter().map(analyze_file).collect()
     } else {
         let next = AtomicUsize::new(0);
         let files = &inventory.files;
-        let selection = &selection;
         std::thread::scope(|scope| {
             let jobs = (0..workers)
                 .map(|_| {
                     scope.spawn(|| {
                         let mut records = Vec::new();
                         while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-                            records.push(analyze(snapshot, file, settings, selection));
+                            records.push(analyze_file(file));
                         }
                         records
                     })
                 })
                 .collect::<Vec<_>>();
             jobs.into_iter()
-                .flat_map(|job| job.join().expect("syntax worker completed"))
+                .flat_map(|job| job.join().expect("analysis worker completed"))
                 .collect::<Vec<_>>()
         })
     };
@@ -118,9 +127,10 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
     report.suppressions.sort_unstable_by(|left, right| {
         (&left.path, left.range.start_byte).cmp(&(&right.path, right.range.start_byte))
     });
-    report.coverage.issues.sort_unstable_by(|left, right| {
-        (&left.path, left.reason).cmp(&(&right.path, right.reason))
-    });
+    report
+        .coverage
+        .issues
+        .sort_unstable_by(|left, right| coverage_issue_key(left).cmp(&coverage_issue_key(right)));
     report
         .errors
         .sort_unstable_by(|left, right| match (&left.location, &right.location) {
@@ -144,18 +154,40 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
     report
 }
 
+fn coverage_issue_key(issue: &CoverageIssue) -> (&str, &str, Option<(&str, usize, usize)>) {
+    let site = issue.location.as_ref().map(|location| {
+        (
+            location.path.as_str(),
+            location.range.start_byte,
+            location.range.end_byte,
+        )
+    });
+    (&issue.path, issue.reason, site)
+}
+
 struct FileReport {
     path: String,
     size: u64,
     parsed: bool,
+    preprocessed: bool,
     skipped: bool,
     reasons: BTreeSet<&'static str>,
+    issues: Vec<CoverageIssue>,
     findings: Vec<Finding>,
     suppressions: Vec<Suppression>,
     errors: Vec<ReportError>,
 }
 
 impl FileReport {
+    fn issue(&mut self, reason: &'static str, location: Option<Location>) {
+        self.issues.push(CoverageIssue {
+            path: self.path.clone(),
+            reason,
+            bytes: self.size,
+            location,
+        });
+    }
+
     fn skip(mut self, reason: &'static str) -> Self {
         self.skipped = true;
         self.reasons.insert(reason);
@@ -165,10 +197,11 @@ impl FileReport {
     fn merge(self, report: &mut Report) {
         let coverage = &mut report.coverage;
         coverage.stages.raw_parse += usize::from(self.parsed);
+        coverage.stages.preprocessing += usize::from(self.preprocessed);
         if self.skipped {
             coverage.skipped_files += 1;
             coverage.skipped_bytes += self.size;
-        } else if self.reasons.is_empty() {
+        } else if self.reasons.is_empty() && self.issues.is_empty() {
             coverage.analyzed_files += 1;
             coverage.analyzed_bytes += self.size;
         } else {
@@ -180,11 +213,13 @@ impl FileReport {
                 path: self.path.clone(),
                 reason,
                 bytes: self.size,
+                location: None,
             });
             if self.skipped {
                 *report.summary.skip_reasons.entry(reason).or_default() += 1;
             }
         }
+        coverage.issues.extend(self.issues);
         report.findings.extend(self.findings);
         report.suppressions.extend(self.suppressions);
         report.errors.extend(self.errors);
@@ -205,13 +240,16 @@ fn analyze(
     entry: &SourceEntry,
     settings: &Settings,
     selection: &[&Rule],
+    preprocessor: Option<&Preprocessor<'_>>,
 ) -> FileReport {
     let mut result = FileReport {
         path: display_path(&entry.path),
         size: entry.size,
         parsed: false,
+        preprocessed: false,
         skipped: false,
         reasons: BTreeSet::new(),
+        issues: Vec::new(),
         findings: Vec::new(),
         suppressions: Vec::new(),
         errors: Vec::new(),
@@ -229,11 +267,44 @@ fn analyze(
     let Ok(text) = std::str::from_utf8(&bytes) else {
         return result.skip("invalid_utf8");
     };
-    result.parsed = true;
-    let Some(tree) = parse_cpp(&bytes) else {
-        return result.skip("parser_unavailable");
-    };
-    let root = tree.root_node();
+    let semantic_parsed = preprocessor.is_some_and(|preprocessor| {
+        semantic::analyze(
+            preprocessor,
+            entry,
+            text,
+            settings,
+            &mut result,
+            !selection.is_empty(),
+        )
+    });
+    if !semantic_parsed || !selection.is_empty() {
+        result.parsed = true;
+        let Some(tree) = parse_cpp(&bytes) else {
+            return result.skip("parser_unavailable");
+        };
+        analyze_syntax(
+            tree.root_node(),
+            entry,
+            text,
+            settings,
+            selection,
+            &mut result,
+            semantic_parsed,
+        );
+    }
+    suppression::apply(settings, &mut result);
+    result
+}
+
+fn analyze_syntax(
+    root: tree_sitter::Node<'_>,
+    entry: &SourceEntry,
+    text: &str,
+    settings: &Settings,
+    selection: &[&Rule],
+    result: &mut FileReport,
+    semantic_parsed: bool,
+) {
     if root.has_error() {
         result.reasons.insert("parse_error");
     }
@@ -291,7 +362,6 @@ fn analyze(
     };
     let coordinates = Coordinates::new(text);
     let mut pending = vec![root];
-    let mut directives = Vec::new();
     while let Some(node) = pending.pop() {
         if node.is_error() {
             continue;
@@ -304,17 +374,17 @@ fn analyze(
             continue;
         }
         if node.kind() == "comment" {
-            suppression::collect(node, text, &coordinates, &mut directives, &mut result);
+            suppression::collect(node.byte_range(), text, &coordinates, result, |id| {
+                !semantic_parsed || id.is_some_and(|id| id != rules::lossy_conversion::ID)
+            });
             continue;
         }
-        for rule in selection
-            .iter()
-            .filter(|rule| rule.node_kind == node.kind())
-        {
-            if node.has_error() {
+        for rule in selection {
+            let Some(check) = &rule.syntax else { continue };
+            if check.node_kind != node.kind() || node.has_error() {
                 continue;
             }
-            if let Some(observation) = (rule.observe)(node, &syntax) {
+            if let Some(observation) = (check.observe)(node, &syntax) {
                 let range = coordinates.range(observation.range);
                 let identity = format!(
                     "{}:{}:{}:{}:{}",
@@ -329,13 +399,18 @@ fn analyze(
                     path: result.path.clone(),
                     range,
                     message: rule.description,
-                    evidence: rule.evidence.to_vec(),
+                    evidence: rule
+                        .evidence
+                        .iter()
+                        .map(|text| (*text).to_owned())
+                        .collect(),
                     related_locations: observation
                         .related
                         .into_iter()
                         .map(|range| Location {
                             path: result.path.clone(),
                             range: coordinates.range(range),
+                            role: None,
                         })
                         .collect(),
                     suggestion: rule.suggestion,
@@ -346,6 +421,4 @@ fn analyze(
         }
         pending.extend(rules::children(node).filter(|child| child.is_named()));
     }
-    suppression::apply(directives, settings, &mut result);
-    result
 }

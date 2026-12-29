@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "mode": "check",
+  "config_digest": "230940c7de108b495b0cb0b5bad86abd141157359227df2352dc897308399bca",
+  "active_config": {
+    "profile": "slop",
+    "fail_on": "warning",
+    "strict_coverage": false,
+    "max_file_bytes": 4000000,
+    "extensions": [
+      "c",
+      "cc",
+      "cpp",
+      "cxx",
+      "h",
+      "hh",
+      "hpp",
+      "hxx",
+      "inl",
+      "ipp",
+      "tpp"
+    ],
+    "cpp_standard": "unknown",
+    "exclude": [],
+    "gtest_paths": [],
+    "rules": {
+      "errors.lossy-conversion": {
+        "blocking": false
+      }
+    },
+    "frontend": {
+      "include_paths": [
+        "include"
+      ],
+      "defines": [
+        "FEATURE=1"
+      ]
+    }
+  },
+  "coverage": {
+    "complete": false,
+    "scope": "selection",
+    "empty_scope": false,
+    "eligible_files": 1,
+    "analyzed_files": 0,
+    "partial_files": 1,
+    "skipped_files": 0,
+    "eligible_bytes": 222,
+    "analyzed_bytes": 0,
+    "partial_bytes": 222,
+    "skipped_bytes": 0,
+    "excluded_files_or_directories": 0,
+    "excluded": [],
+    "issues": [
+      {
+        "path": "main.cpp",
+        "reason": "no_call_candidate",
+        "bytes": 222,
+        "location": {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 179,
+            "end_byte": 199,
+            "start": {
+              "line": 7,
+              "column": 9
+            },
+            "end": {
+              "line": 7,
+              "column": 29
+            }
+          }
+        }
+      }
+    ],
+    "stages": {
+      "raw_parse": 0,
+      "preprocessing": 1,
+      "project_index": 0,
+      "git": 0
+    }
+  },
+  "findings": [],
+  "suppressions": [],
+  "errors": [],
+  "summary": {
+    "findings": 0,
+    "blocking_findings": 0,
+    "suppressed_findings": 0,
+    "stale_suppressions": 0,
+    "skip_reasons": {},
+    "exit_code": 0
+  }
+}

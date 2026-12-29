@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "mode": "check",
+  "config_digest": "230940c7de108b495b0cb0b5bad86abd141157359227df2352dc897308399bca",
+  "active_config": {
+    "profile": "slop",
+    "fail_on": "warning",
+    "strict_coverage": false,
+    "max_file_bytes": 4000000,
+    "extensions": [
+      "c",
+      "cc",
+      "cpp",
+      "cxx",
+      "h",
+      "hh",
+      "hpp",
+      "hxx",
+      "inl",
+      "ipp",
+      "tpp"
+    ],
+    "cpp_standard": "unknown",
+    "exclude": [],
+    "gtest_paths": [],
+    "rules": {
+      "errors.lossy-conversion": {
+        "blocking": false
+      }
+    },
+    "frontend": {
+      "include_paths": [
+        "include"
+      ],
+      "defines": [
+        "FEATURE=1"
+      ]
+    }
+  },
+  "coverage": {
+    "complete": true,
+    "scope": "selection",
+    "empty_scope": false,
+    "eligible_files": 1,
+    "analyzed_files": 1,
+    "partial_files": 0,
+    "skipped_files": 0,
+    "eligible_bytes": 222,
+    "analyzed_bytes": 222,
+    "partial_bytes": 0,
+    "skipped_bytes": 0,
+    "excluded_files_or_directories": 0,
+    "excluded": [],
+    "issues": [],
+    "stages": {
+      "raw_parse": 0,
+      "preprocessing": 1,
+      "project_index": 0,
+      "git": 0
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "errors.lossy-conversion",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "main.cpp",
+      "range": {
+        "start_byte": 179,
+        "end_byte": 199,
+        "start": {
+          "line": 7,
+          "column": 9
+        },
+        "end": {
+          "line": 7,
+          "column": 29
+        }
+      },
+      "message": "This failure branch drops the typed error from the return contract.",
+      "evidence": [
+        "The selected overload io::open(Path const&, int) returns std::expected<Value, Error>.",
+        "The guard tests the failure state of the bound expected result.",
+        "The enclosing function returns std::optional<Value>.",
+        "The return constructs an empty optional."
+      ],
+      "related_locations": [
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 133,
+            "end_byte": 139,
+            "start": {
+              "line": 5,
+              "column": 10
+            },
+            "end": {
+              "line": 5,
+              "column": 16
+            }
+          },
+          "role": "binding"
+        },
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 161,
+            "end_byte": 170,
+            "start": {
+              "line": 6,
+              "column": 8
+            },
+            "end": {
+              "line": 6,
+              "column": 17
+            }
+          },
+          "role": "failure_guard"
+        },
+        {
+          "path": "main.cpp",
+          "range": {
+            "start_byte": 142,
+            "end_byte": 152,
+            "start": {
+              "line": 5,
+              "column": 19
+            },
+            "end": {
+              "line": 5,
+              "column": 29
+            }
+          },
+          "role": "macro_invocation"
+        },
+        {
+          "path": "include/api.hpp",
+          "range": {
+            "start_byte": 770,
+            "end_byte": 781,
+            "start": {
+              "line": 37,
+              "column": 17
+            },
+            "end": {
+              "line": 37,
+              "column": 28
+            }
+          },
+          "role": "macro_replacement"
+        },
+        {
+          "path": "include/api.hpp",
+          "range": {
+            "start_byte": 633,
+            "end_byte": 688,
+            "start": {
+              "line": 31,
+              "column": 1
+            },
+            "end": {
+              "line": 31,
+              "column": 56
+            }
+          },
+          "role": "selected_declaration"
+        }
+      ],
+      "suggestion": "Check whether callers need the typed error or whether this boundary deliberately translates it.",
+      "legitimate_if": "This boundary intentionally maps failures to absence or a generic status.",
+      "fingerprint": "9425dd7e4b3c41a1d4ed536c18f9e8e61a8e603c6e53e1c6438c05f02b95a2ce"
+    }
+  ],
+  "suppressions": [],
+  "errors": [],
+  "summary": {
+    "findings": 1,
+    "blocking_findings": 0,
+    "suppressed_findings": 0,
+    "stale_suppressions": 0,
+    "skip_reasons": {},
+    "exit_code": 0
+  }
+}

@@ -385,7 +385,7 @@ fn rules_and_explain_use_the_same_catalog() {
     let cmd = cli(root.path(), &["rules"]);
     assert!(cmd.status.success());
     let list = String::from_utf8(cmd.stdout).unwrap();
-    assert_eq!(list.lines().count(), 5);
+    assert_eq!(list.lines().count(), 6);
     for line in list.lines() {
         let (id, _) = line.split_once('\t').unwrap();
         let detail = cli(root.path(), &["explain", id]);
@@ -432,4 +432,579 @@ fn symlink_loops_and_escaped_paths() {
     .unwrap();
     let policy = json(dir, &["check", "--format=json"], 2);
     assert_eq!(policy["errors"][0]["code"], "policy_read_failed");
+}
+
+const LOSSY_SOURCE: &str = include_str!("fixtures/lossy-conversion/main.cpp");
+const LOSSY_HEADER: &str = include_str!("fixtures/lossy-conversion/include/api.hpp");
+const LOSSY_CONFIG: &str = include_str!("fixtures/lossy-conversion/.slopjeger.toml");
+const LOSSY_CHECK: &[&str] = &[
+    "check",
+    "main.cpp",
+    "--only=errors.lossy-conversion",
+    "--format=json",
+];
+
+fn lossy_fixture(dir: &Path, source: &str, header: &str, config: &str) {
+    fs::create_dir_all(dir.join("include")).unwrap();
+    fs::write(dir.join("main.cpp"), source).unwrap();
+    fs::write(dir.join("include/api.hpp"), header).unwrap();
+    fs::write(dir.join(".slopjeger.toml"), config).unwrap();
+}
+
+fn original_bytes<'a>(location: &Value, source: &'a str, path: &str) -> &'a str {
+    assert_eq!(location["path"], path);
+    let range = &location["range"];
+    &source[range["start_byte"].as_u64().unwrap() as usize
+        ..range["end_byte"].as_u64().unwrap() as usize]
+}
+
+#[test]
+fn lossy_conversion_distinguishes_failure_absence_and_uncertainty() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    lossy_fixture(dir, LOSSY_SOURCE, LOSSY_HEADER, LOSSY_CONFIG);
+    let report = json(dir, LOSSY_CHECK, 0);
+    assert_eq!(
+        cli(dir, LOSSY_CHECK).stdout,
+        include_bytes!("fixtures/golden/lossy-conversion.json")
+    );
+    assert_eq!(report["coverage"]["complete"], true);
+    assert_eq!(report["coverage"]["eligible_files"], 1);
+    assert_eq!(report["coverage"]["stages"]["raw_parse"], 0);
+    assert_eq!(report["coverage"]["stages"]["preprocessing"], 1);
+    assert_eq!(report["summary"]["findings"], 1);
+    let finding = &report["findings"][0];
+    assert_eq!(finding["rule_id"], "errors.lossy-conversion");
+    assert_eq!(finding["confidence"], "high");
+    assert_eq!(finding["blocking"], false);
+    assert_eq!(
+        original_bytes(finding, LOSSY_SOURCE, "main.cpp"),
+        "return std::nullopt;"
+    );
+    assert_eq!(
+        finding["range"]["start"],
+        serde_json::json!({"line": 7, "column": 9})
+    );
+    let related = finding["related_locations"].as_array().unwrap();
+    for (role, text, path, expected) in [
+        ("binding", LOSSY_SOURCE, "main.cpp", "result"),
+        ("failure_guard", LOSSY_SOURCE, "main.cpp", "(!result)"),
+        ("macro_invocation", LOSSY_SOURCE, "main.cpp", "OPEN(path)"),
+        (
+            "macro_replacement",
+            LOSSY_HEADER,
+            "include/api.hpp",
+            "io::open(x)",
+        ),
+        (
+            "selected_declaration",
+            LOSSY_HEADER,
+            "include/api.hpp",
+            "std::expected<Value, Error> open(Path const&, int = 0);",
+        ),
+    ] {
+        let site = related.iter().find(|site| site["role"] == role).unwrap();
+        assert_eq!(original_bytes(site, text, path), expected);
+    }
+    assert_eq!(
+        finding["evidence"][0],
+        "The selected overload io::open(Path const&, int) returns std::expected<Value, Error>."
+    );
+
+    // Change only the selected declaration, keeping the source and context fixed.
+    let optional = LOSSY_HEADER.replacen(
+        "std::expected<Value, Error> open",
+        "std::optional<Value> open",
+        1,
+    );
+    fs::write(dir.join("include/api.hpp"), optional).unwrap();
+    let clean = json(dir, LOSSY_CHECK, 0);
+    assert_eq!(clean["findings"], serde_json::json!([]));
+    assert_eq!(clean["coverage"]["complete"], true);
+
+    let missing = LOSSY_HEADER.replace(
+        "std::expected<Value, Error> open(Path const&, int = 0);",
+        "",
+    );
+    fs::write(dir.join("include/api.hpp"), missing).unwrap();
+    let uncertain = json(dir, LOSSY_CHECK, 0);
+    assert_eq!(
+        cli(dir, LOSSY_CHECK).stdout,
+        include_bytes!("fixtures/golden/lossy-conversion-unresolved.json")
+    );
+    assert_eq!(uncertain["findings"], serde_json::json!([]));
+    assert_eq!(uncertain["coverage"]["partial_files"], 1);
+    let issue = &uncertain["coverage"]["issues"][0];
+    assert_eq!(issue["reason"], "no_call_candidate");
+    assert_eq!(
+        original_bytes(&issue["location"], LOSSY_SOURCE, "main.cpp"),
+        "return std::nullopt;"
+    );
+    let mut strict = LOSSY_CHECK.to_vec();
+    strict.push("--strict-coverage");
+    assert_eq!(
+        json(dir, &strict, 2)["errors"][0]["code"],
+        "strict_coverage"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("main.cpp")).unwrap(),
+        LOSSY_SOURCE
+    );
+}
+
+#[test]
+fn lossy_conversion_preserves_local_and_configuration_boundaries() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    for (source, header, findings, reason) in [
+        (
+            LOSSY_SOURCE.replace("OPEN(path)", "io::open(path)"),
+            LOSSY_HEADER.to_owned(),
+            1,
+            None,
+        ),
+        (
+            LOSSY_SOURCE
+                .replace("!result", "!result.has_value()")
+                .replace("std::nullopt", "{}"),
+            LOSSY_HEADER.to_owned(),
+            1,
+            None,
+        ),
+        (
+            LOSSY_SOURCE
+                .replace("auto result", "const auto result")
+                .replace("std::nullopt", "::std::nullopt"),
+            LOSSY_HEADER.to_owned(),
+            1,
+            None,
+        ),
+        (
+            LOSSY_SOURCE.to_owned() + "\nvoid broken() { int n = ; }\n",
+            LOSSY_HEADER.to_owned(),
+            1,
+            Some("parse_error"),
+        ),
+        (
+            "void broken() { int n = ; }\n".to_owned() + LOSSY_SOURCE,
+            LOSSY_HEADER.to_owned(),
+            1,
+            Some("parse_error"),
+        ),
+        (
+            LOSSY_SOURCE.replace("if (!result)", "if (result)"),
+            LOSSY_HEADER.to_owned(),
+            0,
+            None,
+        ),
+        (
+            LOSSY_SOURCE.replace("return std::nullopt;", "return Value{};"),
+            LOSSY_HEADER.to_owned(),
+            0,
+            None,
+        ),
+        (
+            LOSSY_SOURCE.replace(
+                "return std::nullopt;",
+                "{ auto fallback = []() -> std::optional<Value> { return std::nullopt; }; }",
+            ),
+            LOSSY_HEADER.to_owned(),
+            0,
+            None,
+        ),
+        (
+            LOSSY_SOURCE.replace("if (!result)", "if (!result.has_value() && true)"),
+            LOSSY_HEADER.to_owned(),
+            0,
+            None,
+        ),
+        (
+            LOSSY_SOURCE.replace("if (!result)", "mutate(result);\n    if (!result)"),
+            LOSSY_HEADER.to_owned(),
+            0,
+            Some("unsupported_local_flow"),
+        ),
+        (
+            LOSSY_SOURCE.to_owned(),
+            LOSSY_HEADER.replace("int open(char const*);", "int open(Path const&);"),
+            0,
+            Some("unresolved_overload"),
+        ),
+        (
+            LOSSY_SOURCE.replace(
+                "auto result",
+                "enum class std { nullopt };\n    auto result",
+            ),
+            LOSSY_HEADER.to_owned(),
+            0,
+            Some("unresolved_return_contract"),
+        ),
+        (
+            LOSSY_SOURCE.to_owned(),
+            LOSSY_HEADER.to_owned() + "\nbool operator!(const std::expected<Value, Error>&);\n",
+            0,
+            Some("unsupported_failure_guard"),
+        ),
+        (
+            LOSSY_SOURCE.replace(
+                "std::optional<Value> load",
+                "using Alias = std::optional<Value>;\nAlias load",
+            ),
+            LOSSY_HEADER.to_owned(),
+            0,
+            Some("unresolved_return_contract"),
+        ),
+    ] {
+        lossy_fixture(dir, &source, &header, LOSSY_CONFIG);
+        let report = json(dir, LOSSY_CHECK, 0);
+        assert_eq!(
+            report["summary"]["findings"], findings,
+            "{source}\n{report}"
+        );
+        assert_eq!(
+            report["coverage"]["issues"][0]["reason"].as_str(),
+            reason,
+            "{source}\n{report}"
+        );
+    }
+
+    lossy_fixture(
+        dir,
+        LOSSY_SOURCE,
+        LOSSY_HEADER,
+        &LOSSY_CONFIG.replace("FEATURE=1", "FEATURE=0"),
+    );
+    let optional = json(dir, LOSSY_CHECK, 0);
+    assert_eq!(optional["summary"]["findings"], 0);
+    assert_eq!(optional["coverage"]["complete"], true);
+    fs::remove_file(dir.join("include/api.hpp")).unwrap();
+    let missing = json(dir, LOSSY_CHECK, 0);
+    let issue = &missing["coverage"]["issues"][0];
+    assert_eq!(issue["reason"], "missing_include");
+    assert_eq!(
+        original_bytes(&issue["location"], LOSSY_SOURCE, "main.cpp"),
+        "<api.hpp>"
+    );
+
+    let excluded = format!("[scan]\nexclude = ['include/**']\n{LOSSY_CONFIG}");
+    lossy_fixture(dir, LOSSY_SOURCE, LOSSY_HEADER, &excluded);
+    assert_eq!(
+        json(dir, LOSSY_CHECK, 0)["coverage"]["issues"][0]["reason"],
+        "missing_include"
+    );
+    lossy_fixture(
+        dir,
+        LOSSY_SOURCE,
+        LOSSY_HEADER,
+        &format!("[scan]\nmax_file_bytes = 400\n{LOSSY_CONFIG}"),
+    );
+    assert_eq!(
+        json(dir, LOSSY_CHECK, 0)["coverage"]["issues"][0]["reason"],
+        "preprocess_file_byte_limit"
+    );
+}
+
+#[test]
+fn lossy_conversion_checks_negation_visibility_and_adl() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let mut strict = LOSSY_CHECK.to_vec();
+    strict.push("--strict-coverage");
+    let unrelated = "\nnamespace unrelated { struct Flag {}; bool operator!(Flag); }\n";
+    let late_global = "\nbool operator!(const std::expected<Value, Error>&);\n";
+    for (source, header) in [
+        (LOSSY_SOURCE.to_owned() + unrelated, LOSSY_HEADER.to_owned()),
+        (LOSSY_SOURCE.to_owned(), LOSSY_HEADER.to_owned() + unrelated),
+        (
+            LOSSY_SOURCE.to_owned() + late_global,
+            LOSSY_HEADER.to_owned(),
+        ),
+    ] {
+        lossy_fixture(dir, &source, &header, LOSSY_CONFIG);
+        let report = json(dir, &strict, 0);
+        assert_eq!(report["summary"]["findings"], 1, "{report}");
+        assert_eq!(report["coverage"]["complete"], true);
+    }
+
+    let associated = LOSSY_HEADER
+        .replace("struct Error {};", "namespace detail { struct Error {}; bool operator!(const std::expected<Value, Error>&); }")
+        .replace("expected<Value, Error> open", "expected<Value, detail::Error> open");
+    for (source, header) in [
+        (LOSSY_SOURCE.to_owned(), associated),
+        (
+            LOSSY_SOURCE.to_owned(),
+            LOSSY_HEADER.to_owned() + late_global,
+        ),
+        (
+            LOSSY_SOURCE.to_owned(),
+            LOSSY_HEADER.to_owned() + &late_global.replace("operator!", "(operator!)"),
+        ),
+        (
+            LOSSY_SOURCE.replace(
+                "    auto result",
+                "    bool operator!(const std::expected<Value, Error>&);\n    auto result",
+            ),
+            LOSSY_HEADER.to_owned(),
+        ),
+    ] {
+        lossy_fixture(dir, &source, &header, LOSSY_CONFIG);
+        let report = json(dir, &strict, 2);
+        assert_eq!(report["summary"]["findings"], 0);
+        assert_eq!(
+            report["coverage"]["issues"][0]["reason"],
+            "unsupported_failure_guard"
+        );
+    }
+}
+
+#[test]
+fn lossy_conversion_uses_exact_configured_status_and_active_suppressions() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let status = LOSSY_SOURCE
+        .replace("std::optional<Value> load", "int load")
+        .replace("std::nullopt", "-1")
+        .replace("*result", "0");
+    let model = format!(
+        r#"{LOSSY_CONFIG}
+[[models.functions]]
+name = "load"
+parameter_types = ["const Path &"]
+result_type = "int"
+contract = "status"
+success = 0
+"#
+    );
+    lossy_fixture(dir, &status, LOSSY_HEADER, &model);
+    let report = json(dir, LOSSY_CHECK, 0);
+    assert_eq!(report["summary"]["findings"], 1, "{report}");
+    assert_eq!(
+        report["findings"][0]["evidence"][3],
+        "The return emits a generic failure status (-1) under the configured success value 0."
+    );
+    assert_eq!(
+        report["active_config"]["models"]["functions"][0]["success"],
+        0
+    );
+    for spelling in ["- 1", "-/**/1"] {
+        let source = status.replace("return -1;", &format!("return {spelling};"));
+        lossy_fixture(dir, &source, LOSSY_HEADER, &model);
+        let report = json(dir, LOSSY_CHECK, 0);
+        assert_eq!(report["summary"]["findings"], 1);
+        assert_eq!(
+            original_bytes(&report["findings"][0], &source, "main.cpp"),
+            format!("return {spelling};")
+        );
+    }
+    let mut strict = LOSSY_CHECK.to_vec();
+    strict.push("--strict-coverage");
+    let source = status.replace("return -1;", "return STATUS;");
+    for (value, exit) in [(0, 0), (1, 2)] {
+        let source = format!("#define STATUS {value}\n{source}");
+        lossy_fixture(dir, &source, LOSSY_HEADER, &model);
+        let report = json(dir, &strict, exit);
+        assert_eq!(report["summary"]["findings"], 0);
+        assert_eq!(report["coverage"]["complete"], value == 0);
+        if value != 0 {
+            let issue = &report["coverage"]["issues"][0];
+            assert_eq!(issue["reason"], "unmapped_semantic_origin");
+            assert_eq!(
+                original_bytes(&issue["location"], &source, "main.cpp"),
+                "return"
+            );
+        }
+    }
+    let wrong_signature = model.replace("const Path &", "Path");
+    lossy_fixture(dir, &status, LOSSY_HEADER, &wrong_signature);
+    let unknown = json(dir, LOSSY_CHECK, 0);
+    assert_eq!(unknown["summary"]["findings"], 0);
+    assert_eq!(
+        unknown["coverage"]["issues"][0]["reason"],
+        "unresolved_return_contract"
+    );
+    lossy_fixture(
+        dir,
+        &status,
+        LOSSY_HEADER,
+        &model.replace("success = 0", "success = -1"),
+    );
+    assert_eq!(json(dir, LOSSY_CHECK, 0)["summary"]["findings"], 0);
+    let bool_model = model
+        .replace("int", "bool")
+        .replace("success = 0", "success = 1");
+    let bool_status = status
+        .replace("int load", "bool load")
+        .replace("return -1;", "return false;")
+        .replace("return 0;", "return true;");
+    lossy_fixture(dir, &bool_status, LOSSY_HEADER, &bool_model);
+    assert_eq!(json(dir, LOSSY_CHECK, 0)["summary"]["findings"], 1);
+    lossy_fixture(
+        dir,
+        &bool_status,
+        LOSSY_HEADER,
+        &bool_model.replace("success = 1", "success = 2"),
+    );
+    assert_eq!(
+        json(dir, LOSSY_CHECK, 2)["errors"][0]["code"],
+        "invalid_configuration"
+    );
+
+    let directive = "// slopjeger-ignore-next-line[errors.lossy-conversion]: intentional adapter";
+    for (branch, count) in [(0, 1), (1, 0)] {
+        let source = LOSSY_SOURCE.replace(
+            "        return std::nullopt;",
+            &format!("#if {branch}\n        {directive}\n        return std::nullopt;\n#else\n        return std::nullopt;\n#endif"),
+        );
+        lossy_fixture(dir, &source, LOSSY_HEADER, LOSSY_CONFIG);
+        let report = json(dir, LOSSY_CHECK, 0);
+        assert_eq!(report["summary"]["findings"], count);
+        assert_eq!(report["summary"]["suppressed_findings"], 1 - count);
+    }
+
+    let source = LOSSY_SOURCE
+        .replace(
+            "        return std::nullopt;",
+            &format!("        {directive}\n        return std::nullopt;"),
+        )
+        .replace('\n', "\r\n");
+    let mixed = [
+        "check",
+        "main.cpp",
+        "--only=bug.branch-clone,errors.lossy-conversion",
+        "--format=json",
+    ];
+    lossy_fixture(
+        dir,
+        &source,
+        &LOSSY_HEADER.replace('\n', "\r\n"),
+        LOSSY_CONFIG,
+    );
+    let report = json(dir, &mixed, 0);
+    assert_eq!(report["coverage"]["stages"]["raw_parse"], 1);
+    assert_eq!(report["coverage"]["stages"]["preprocessing"], 1);
+    assert_eq!(report["suppressions"].as_array().unwrap().len(), 1);
+    assert_eq!(report["suppressions"][0]["status"], "matched");
+    assert_eq!(
+        original_bytes(&report["suppressions"][0], &source, "main.cpp"),
+        directive
+    );
+}
+
+#[test]
+fn semantic_scans_are_demand_driven_and_deterministic() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    lossy_fixture(dir, LOSSY_SOURCE, LOSSY_HEADER, LOSSY_CONFIG);
+    fs::write(
+        dir.join("another.cpp"),
+        LOSSY_SOURCE.replace(" load(", " other_load("),
+    )
+    .unwrap();
+    let base = ["check", "--format=json", "--only=errors.lossy-conversion"];
+    let serial = cli(dir, &base);
+    let parallel = cli(dir, &[&base[..], &["--workers=4"]].concat());
+    assert!(serial.status.success() && parallel.status.success());
+    assert_eq!(serial.stdout, parallel.stdout);
+    let report: Value = serde_json::from_slice(&serial.stdout).unwrap();
+    assert_eq!(report["summary"]["findings"], 2);
+    assert_eq!(report["coverage"]["stages"]["preprocessing"], 3);
+    let preview = json(dir, &["check", "--format=json"], 0);
+    assert_eq!(preview["coverage"]["stages"]["preprocessing"], 0);
+    assert_eq!(preview["summary"]["findings"], 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn targeted_semantic_scans_only_probe_relevant_include_paths() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let config = LOSSY_CONFIG.replace("[\"include\"]", "[\"unreadable\", \"include\"]");
+    let main = LOSSY_SOURCE.replace("<api.hpp>", "\"include/api.hpp\"");
+    lossy_fixture(dir, &main, LOSSY_HEADER, &config);
+    let unavailable = dir.join("unreadable");
+    fs::create_dir(&unavailable).unwrap();
+    fs::write(unavailable.join("api.hpp"), LOSSY_HEADER).unwrap();
+    fs::write(
+        dir.join("another.cpp"),
+        format!(
+            "{LOSSY_SOURCE}\nvoid clone(bool b) {{ if (b) {{ work(); }} else {{ work(); }} }}\n"
+        ),
+    )
+    .unwrap();
+
+    let permissions = fs::metadata(&unavailable).unwrap().permissions();
+    fs::set_permissions(&unavailable, fs::Permissions::from_mode(0o000)).unwrap();
+    let denied = fs::metadata(unavailable.join("api.hpp"))
+        .is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied);
+    let selected = cli(dir, &[LOSSY_CHECK, &["--strict-coverage"]].concat());
+    let mixed = cli(
+        dir,
+        &[
+            "check",
+            "main.cpp",
+            "another.cpp",
+            "--only=bug.branch-clone,errors.lossy-conversion",
+            "--format=json",
+        ],
+    );
+    fs::set_permissions(&unavailable, permissions).unwrap();
+
+    assert!(
+        selected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&selected.stdout)
+    );
+    let report: Value = serde_json::from_slice(&selected.stdout).unwrap();
+    assert_eq!(report["coverage"]["eligible_files"], 1);
+    assert_eq!(report["summary"]["findings"], 1);
+    if denied {
+        assert_eq!(mixed.status.code(), Some(2));
+        let report: Value = serde_json::from_slice(&mixed.stdout).unwrap();
+        assert_eq!(report["findings"][0]["rule_id"], "bug.branch-clone");
+        assert_eq!(report["findings"][0]["path"], "another.cpp");
+        assert_eq!(report["findings"][1]["rule_id"], "errors.lossy-conversion");
+        assert_eq!(report["findings"][1]["path"], "main.cpp");
+        assert_eq!(report["coverage"]["partial_files"], 1);
+        let issue = &report["coverage"]["issues"][0];
+        assert_eq!(issue["reason"], "include_read_failed");
+        assert_eq!(
+            original_bytes(&issue["location"], LOSSY_SOURCE, "another.cpp"),
+            "<api.hpp>"
+        );
+        assert_eq!(report["errors"][0]["code"], "source_read_failed");
+    }
+}
+
+#[test]
+fn lossy_conversion_reuses_local_scope_for_repeated_candidates() {
+    use std::fmt::Write as _;
+
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let mut source =
+        "#include <api.hpp>\nstd::optional<Value> load(Path const& path) {\n".to_owned();
+    let candidates = 1000;
+    for index in 0..candidates {
+        writeln!(
+            source,
+            "    auto result{index} = OPEN(path);\n    if (!result{index}) return std::nullopt;"
+        )
+        .unwrap();
+    }
+    source.push_str("    return {};\n}\n");
+    lossy_fixture(dir, &source, LOSSY_HEADER, LOSSY_CONFIG);
+    let report = json(dir, LOSSY_CHECK, 0);
+    assert_eq!(report["summary"]["findings"], candidates);
+    assert_eq!(report["coverage"]["complete"], true);
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(
+        original_bytes(
+            &findings[candidates - 1]["related_locations"][0],
+            &source,
+            "main.cpp"
+        ),
+        "result999"
+    );
 }

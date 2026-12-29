@@ -63,28 +63,31 @@ impl Registry {
     }
 
     pub fn classify(&self, call: &SelectedCall) -> Option<Model> {
-        let signature = &call.declaration.signature;
+        self.classify_signature(&call.declaration.signature)
+    }
+
+    pub(crate) fn classify_signature(&self, signature: &Signature) -> Option<Model> {
         if let Some(&contract) = self.configured.get(signature) {
             return Some(Model {
                 contract,
                 provenance: Provenance::Configured,
             });
         }
-        let result = signature
-            .result
-            .strip_suffix(" const")
-            .unwrap_or(&signature.result);
-        let contract = if result.starts_with("std::expected<") && result.ends_with('>') {
-            Contract::Expected
-        } else if result.starts_with("std::optional<") && result.ends_with('>') {
-            Contract::Optional
-        } else {
-            return None;
-        };
         Some(Model {
-            contract,
+            contract: standard_contract(&signature.result)?,
             provenance: Provenance::StandardLibrary,
         })
+    }
+}
+
+pub(crate) fn standard_contract(result: &str) -> Option<Contract> {
+    let result = result.strip_suffix(" const").unwrap_or(result);
+    if result.starts_with("std::expected<") && result.ends_with('>') {
+        Some(Contract::Expected)
+    } else if result.starts_with("std::optional<") && result.ends_with('>') {
+        Some(Contract::Optional)
+    } else {
+        None
     }
 }
 

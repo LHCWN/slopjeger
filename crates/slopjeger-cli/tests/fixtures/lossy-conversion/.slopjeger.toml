@@ -1,0 +1,3 @@
+[frontend]
+include_paths = ["include"]
+defines = ["FEATURE=1"]

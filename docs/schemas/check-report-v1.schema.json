@@ -34,6 +34,37 @@
         "cpp_standard": {"type": "string"},
         "exclude": {"$ref": "#/$defs/strings"},
         "gtest_paths": {"$ref": "#/$defs/strings"},
+        "frontend": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["include_paths", "defines"],
+          "properties": {
+            "include_paths": {"$ref": "#/$defs/strings"},
+            "defines": {"$ref": "#/$defs/strings"}
+          }
+        },
+        "models": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["functions"],
+          "properties": {
+            "functions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "parameter_types", "result_type", "contract", "success"],
+                "properties": {
+                  "name": {"type": "string"},
+                  "parameter_types": {"$ref": "#/$defs/strings"},
+                  "result_type": {"type": "string"},
+                  "contract": {"const": "status"},
+                  "success": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}
+                }
+              }
+            }
+          }
+        },
         "rules": {
           "type": "object",
           "additionalProperties": {
@@ -82,8 +113,16 @@
             "required": ["path", "reason", "bytes"],
             "properties": {
               "path": {"type": "string"},
-              "reason": {"enum": ["file_byte_limit", "invalid_utf8", "read_failed", "parser_unavailable", "parse_error", "conditional_source"]},
-              "bytes": {"$ref": "#/$defs/count"}
+              "reason": {"enum": [
+                "file_byte_limit", "invalid_utf8", "read_failed", "parser_unavailable", "parse_error", "conditional_source",
+                "missing_preprocess_entry", "missing_include", "unsupported_include", "include_read_failed", "invalid_include_utf8",
+                "unsupported_preprocess_source", "unsupported_directive", "invalid_conditional", "unsupported_condition", "unsupported_macro",
+                "preprocess_file_byte_limit", "preprocess_input_byte_limit", "preprocess_output_byte_limit", "include_depth_limit",
+                "include_file_visit_limit", "macro_expansion_limit", "unmapped_semantic_origin", "unresolved_return_contract",
+                "unsupported_local_flow", "unsupported_failure_guard", "no_call_candidate", "unresolved_overload", "unsupported_call_lookup"
+              ]},
+              "bytes": {"$ref": "#/$defs/count"},
+              "location": {"$ref": "#/$defs/location"}
             }
           }
         },
@@ -93,7 +132,7 @@
           "required": ["raw_parse", "preprocessing", "project_index", "git"],
           "properties": {
             "raw_parse": {"$ref": "#/$defs/count"},
-            "preprocessing": {"const": 0},
+            "preprocessing": {"$ref": "#/$defs/count"},
             "project_index": {"const": 0},
             "git": {"const": 0}
           }
@@ -126,7 +165,8 @@
       "required": ["path", "range"],
       "properties": {
         "path": {"type": "string"},
-        "range": {"$ref": "#/$defs/range"}
+        "range": {"$ref": "#/$defs/range"},
+        "role": {"enum": ["binding", "failure_guard", "call", "selected_declaration", "macro_invocation", "macro_replacement"]}
       }
     },
     "finding": {

@@ -28,3 +28,27 @@ pub fn parse_cpp(source: &[u8]) -> Option<Tree> {
         tree
     })
 }
+
+pub(crate) fn descendants(
+    node: tree_sitter::Node<'_>,
+) -> impl Iterator<Item = tree_sitter::Node<'_>> {
+    let mut cursor = node.walk();
+    let mut current = Some(node);
+    std::iter::from_fn(move || {
+        let next = current?;
+        current = if cursor.goto_first_child() {
+            Some(cursor.node())
+        } else {
+            loop {
+                if cursor.node() == node {
+                    break None;
+                }
+                if cursor.goto_next_sibling() {
+                    break Some(cursor.node());
+                }
+                cursor.goto_parent();
+            }
+        };
+        Some(next)
+    })
+}

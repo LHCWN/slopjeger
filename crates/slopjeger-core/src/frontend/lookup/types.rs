@@ -165,7 +165,12 @@ impl<'tree, 's> Scopes<'tree, 's> {
         })
     }
 
-    fn record(&self, node: Node<'tree>, scope: &[&'s str], empty_only: bool) -> Result<String> {
+    pub(super) fn record(
+        &self,
+        node: Node<'tree>,
+        scope: &[&'s str],
+        empty_only: bool,
+    ) -> Result<String> {
         let name = Name::parse(node, self.source)?;
         let path = self.qualify(name, scope, node.start_byte())?;
         let (last, namespace) = path.split_last().ok_or(Unresolved::UnsupportedCandidate)?;

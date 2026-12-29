@@ -1,8 +1,10 @@
+pub(crate) mod lossy_conversion;
 mod syntax;
 
 pub(crate) use syntax::gtest_name;
 
 use crate::config::Severity;
+pub(crate) use crate::frontend::descendants;
 use std::ops::Range;
 use tree_sitter::Node;
 
@@ -22,8 +24,12 @@ pub struct Rule {
     pub severity: Severity,
     pub gate_eligible: bool,
     pub(crate) minimal: bool,
-    pub(crate) node_kind: &'static str,
-    pub(crate) observe: for<'tree> fn(Node<'tree>, &Syntax<'_>) -> Option<Observation>,
+    pub(crate) syntax: Option<SyntaxRule>,
+}
+
+pub(crate) struct SyntaxRule {
+    pub node_kind: &'static str,
+    pub observe: for<'tree> fn(Node<'tree>, &Syntax<'_>) -> Option<Observation>,
 }
 
 pub(crate) struct Syntax<'a> {
@@ -44,8 +50,7 @@ static RULES: &[Rule] = &[
         severity: Severity::Warning,
         gate_eligible: false,
         minimal: true,
-        node_kind: "if_statement",
-        observe: syntax::branch_clone,
+        syntax: Some(SyntaxRule { node_kind: "if_statement", observe: syntax::branch_clone }),
     },
     Rule {
         id: "bug.empty-catch",
@@ -58,8 +63,7 @@ static RULES: &[Rule] = &[
         severity: Severity::Warning,
         gate_eligible: false,
         minimal: true,
-        node_kind: "catch_clause",
-        observe: syntax::empty_catch,
+        syntax: Some(SyntaxRule { node_kind: "catch_clause", observe: syntax::empty_catch }),
     },
     Rule {
         id: "bug.chained-comparison",
@@ -72,8 +76,7 @@ static RULES: &[Rule] = &[
         severity: Severity::Warning,
         gate_eligible: false,
         minimal: true,
-        node_kind: "binary_expression",
-        observe: syntax::chained_comparison,
+        syntax: Some(SyntaxRule { node_kind: "binary_expression", observe: syntax::chained_comparison }),
     },
     Rule {
         id: "simplify.redundant-return",
@@ -86,8 +89,7 @@ static RULES: &[Rule] = &[
         severity: Severity::Info,
         gate_eligible: false,
         minimal: false,
-        node_kind: "function_definition",
-        observe: syntax::redundant_return,
+        syntax: Some(SyntaxRule { node_kind: "function_definition", observe: syntax::redundant_return }),
     },
     Rule {
         id: "tests.trivial-assertion",
@@ -100,8 +102,20 @@ static RULES: &[Rule] = &[
         severity: Severity::Warning,
         gate_eligible: false,
         minimal: false,
-        node_kind: "call_expression",
-        observe: syntax::trivial_assertion,
+        syntax: Some(SyntaxRule { node_kind: "call_expression", observe: syntax::trivial_assertion }),
+    },
+    Rule {
+        id: lossy_conversion::ID,
+        version: 1,
+        title: "Typed error converted to absence or generic status",
+        description: "This failure branch drops the typed error from the return contract.",
+        evidence: &[],
+        suggestion: "Check whether callers need the typed error or whether this boundary deliberately translates it.",
+        legitimate_if: "This boundary intentionally maps failures to absence or a generic status.",
+        severity: Severity::Warning,
+        gate_eligible: false,
+        minimal: false,
+        syntax: None,
     },
 ];
 
@@ -125,27 +139,5 @@ pub(crate) fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     let first = cursor.goto_first_child().then(|| cursor.node());
     std::iter::successors(first, move |_| {
         cursor.goto_next_sibling().then(|| cursor.node())
-    })
-}
-
-pub(crate) fn descendants(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    let mut cursor = node.walk();
-    let mut current = Some(node);
-    std::iter::from_fn(move || {
-        let next = current?;
-        current = if cursor.goto_first_child() {
-            Some(cursor.node())
-        } else {
-            loop {
-                if cursor.node() == node {
-                    break None;
-                }
-                if cursor.goto_next_sibling() {
-                    break Some(cursor.node());
-                }
-                cursor.goto_parent();
-            }
-        };
-        Some(next)
     })
 }

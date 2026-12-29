@@ -5,6 +5,7 @@
 use crate::frontend::parse_cpp;
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io;
 use std::ops::Bound::{Included, Unbounded};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
@@ -32,20 +33,23 @@ pub struct IncludeGraph {
 
 type Snapshot<'a> = BTreeMap<PathBuf, &'a [u8]>;
 
-fn normalize(path: &Path, mut visit_parent: impl FnMut(&Path)) -> Option<PathBuf> {
+fn normalize(
+    path: &Path,
+    mut visit_parent: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<Option<PathBuf>> {
     let mut result = PathBuf::new();
     for part in path.components() {
         match part {
             Component::Normal(name) => result.push(name),
             Component::CurDir => (),
             Component::ParentDir if !result.as_os_str().is_empty() => {
-                visit_parent(&result);
+                visit_parent(&result)?;
                 result.pop();
             }
-            _ => return None,
+            _ => return Ok(None),
         }
     }
-    Some(result)
+    Ok(Some(result))
 }
 
 pub(crate) fn resolve_include<K: Borrow<Path> + Ord, V>(
@@ -54,10 +58,34 @@ pub(crate) fn resolve_include<K: Borrow<Path> + Ord, V>(
     roots: &[PathBuf],
     files: &BTreeMap<K, V>,
 ) -> Target {
+    resolve_include_with(
+        from,
+        literal,
+        roots,
+        |path| Ok(files.contains_key(path)),
+        |prefix| {
+            Ok(files
+                .range::<Path, _>((Included(prefix), Unbounded))
+                .next()
+                .is_some_and(|(path, _)| {
+                    path.borrow() != prefix && path.borrow().starts_with(prefix)
+                }))
+        },
+    )
+    .expect("inventory lookup is infallible")
+}
+
+pub(crate) fn resolve_include_with(
+    from: &Path,
+    literal: &str,
+    roots: &[PathBuf],
+    mut contains_file: impl FnMut(&Path) -> io::Result<bool>,
+    mut contains_directory: impl FnMut(&Path) -> io::Result<bool>,
+) -> io::Result<Target> {
     let (local_first, name) = match literal.as_bytes() {
         [b'"', .., b'"'] => (from.parent(), &literal[1..literal.len() - 1]),
         [b'<', .., b'>'] => (None, &literal[1..literal.len() - 1]),
-        _ => return Target::Unsupported,
+        _ => return Ok(Target::Unsupported),
     };
     // Path components discard trailing separators and dots, but these
     // spellings require a directory even when the normalized path is a file.
@@ -65,7 +93,7 @@ pub(crate) fn resolve_include<K: Borrow<Path> + Ord, V>(
         || name.contains(['\\', ':', '\0'])
         || Path::new(name).is_absolute()
     {
-        return Target::Unsupported;
+        return Ok(Target::Unsupported);
     }
     for dir in local_first
         .into_iter()
@@ -73,26 +101,23 @@ pub(crate) fn resolve_include<K: Borrow<Path> + Ord, V>(
     {
         let mut verified = true;
         let Some(candidate) = normalize(&dir.join(name), |prefix| {
-            verified &= files
-                .range::<Path, _>((Included(prefix), Unbounded))
-                .next()
-                .is_some_and(|(path, _)| {
-                    path.borrow() != prefix && path.borrow().starts_with(prefix)
-                });
-        }) else {
-            return Target::Unsupported;
+            verified &= contains_directory(prefix)?;
+            Ok(())
+        })?
+        else {
+            return Ok(Target::Unsupported);
         };
-        if files.contains_key(candidate.as_path()) {
+        if contains_file(&candidate)? {
             // An unlisted directory may be empty or excluded. Its presence
             // could determine whether this root shadows any later root.
-            return if verified {
+            return Ok(if verified {
                 Target::Resolved(candidate)
             } else {
                 Target::Unsupported
-            };
+            });
         }
     }
-    Target::Missing
+    Ok(Target::Missing)
 }
 
 // Tree-sitter splits a spliced keyword between the directive and argument.

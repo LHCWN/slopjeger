@@ -154,10 +154,34 @@ pub struct Inventory {
     pub excluded: Vec<Excluded>,
 }
 
+/// A path that may supply include context outside the primary selection.
+pub enum ContextPath {
+    Directory,
+    File(Box<SourceEntry>),
+}
+
 /// The two providers share root-relative paths, inventory policies and byte
 /// budgets. Implementations must keep reads within the snapshot namespace.
 pub trait Snapshot: Sync {
     fn inventory(&self, exclusions: &Exclusions, extensions: &[String]) -> io::Result<Inventory>;
+    /// Probe a root-relative include path under the scan's source policies.
+    fn context_path(
+        &self,
+        path: &Path,
+        exclusions: &Exclusions,
+        extensions: &[String],
+    ) -> io::Result<Option<ContextPath>> {
+        let path = relative_path(path)?;
+        for entry in self.inventory(exclusions, extensions)?.files {
+            if entry.path == path {
+                return Ok(Some(ContextPath::File(Box::new(entry))));
+            }
+            if entry.path.starts_with(&path) {
+                return Ok(Some(ContextPath::Directory));
+            }
+        }
+        Ok(None)
+    }
     fn read(&self, entry: &SourceEntry) -> io::Result<Vec<u8>>;
 }
 

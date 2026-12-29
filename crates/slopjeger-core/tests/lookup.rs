@@ -632,3 +632,28 @@ fn resolves_a_large_record_overload_set() {
         );
     }
 }
+
+#[test]
+fn local_scope_index_respects_lookup_barriers_when_queried_out_of_order() {
+    let source = r#"
+#include "api.hpp"
+void read(Path const& path, const char* name) {
+    ::io::open(path);
+    using io::open;
+    ::io::open(name);
+}
+"#;
+    let unit = unit(source, Some(API), 1);
+    let lookup = Lookup::new(&unit).unwrap();
+    assert_eq!(
+        lookup.resolve_call(span(unit.text(), "::io::open(name)")),
+        Err(Unresolved::UnsupportedSyntax),
+    );
+    let early = lookup
+        .resolve_call(span(unit.text(), "::io::open(path)"))
+        .unwrap();
+    assert_eq!(
+        early.declaration.signature.result,
+        "std::expected<Value, Error>"
+    );
+}

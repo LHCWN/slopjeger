@@ -231,14 +231,14 @@ fn introduced_names<'s>(item: Node<'_>, source: &'s str) -> Result<Vec<&'s str>>
 
 /// A reference into the tree that can be stored alongside its owner.
 #[derive(Clone, Copy)]
-struct Site {
+pub(super) struct Site {
     start: usize,
     end: usize,
     kind: u16,
 }
 
 impl Site {
-    fn new(node: Node<'_>) -> Self {
+    pub(super) fn new(node: Node<'_>) -> Self {
         Self {
             start: node.start_byte(),
             end: node.end_byte(),
@@ -246,7 +246,7 @@ impl Site {
         }
     }
 
-    fn node(self, root: Node<'_>) -> Result<Node<'_>> {
+    pub(super) fn node(self, root: Node<'_>) -> Result<Node<'_>> {
         let mut node = root.descendant_for_byte_range(self.start, self.end);
         while let Some(current) = node {
             if current.start_byte() != self.start || current.end_byte() != self.end {

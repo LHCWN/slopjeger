@@ -21,7 +21,7 @@ Prefer declarative typed Rust structs and a versioned small TOML/JSON schema. Bu
 
 The core registry takes typed entries keyed by a namespace-qualified name, all declared parameter types and the result type. It normalizes leading global qualification, the position of `const` and top-level `const` on by-value parameters. It retains pointee and reference qualifiers. An empty parameter list and a sole `void` spell the same signature. Configured type spellings exclude declaration specifiers such as `static` and `extern`. Configured status contracts declare the success value for an `int` or a `bool` result. Conflicting entries for the same normalized signature fail validation.
 
-Model selection takes a selected call from the lookup API. An exact configured entry takes precedence over the built-in contracts for resolved `std::expected` and `std::optional` result types. The selected call carries the declaration and the model records its provenance. Project policy file integration is pending the semantic rule.
+Model selection takes a selected call from the lookup API. An exact configured entry takes precedence over the built-in contracts for resolved `std::expected` and `std::optional` result types. The selected call carries the declaration and the model records its provenance. Project policy loads exact status signatures. The lossy-conversion rule also uses the signature of its enclosing function to match a configured outward status contract. [Configuration](../configuration.md)
 
 ## Rule interface and requirements
 

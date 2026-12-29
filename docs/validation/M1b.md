@@ -1,4 +1,4 @@
-# M1b · Preprocessing, lookup and models
+# M1b · Preprocessing, lookup and lossy conversion
 
 [Delivery criteria](../plans/foundation.md) · [Frontend contract](../architecture/frontend.md)
 
@@ -6,13 +6,14 @@
 | --- | --- |
 | 1b.1 Context and origins | Separate translation units and define sets, ordered include lookup, original spelling and invocation ranges, coverage gaps and budget counters. |
 | 1b.2 Lookup and models | The direct-call fixture selects the active expected or optional overload and a separately configured integer status overload. Namespace, receiver, parameter, competing declaration and missing include controls exercise abstention and unmodeled calls. |
-| 1b.3 End-to-end rule | Pending local guard and return evidence, the rule and the CLI exit demonstration. |
+| 1b.3 End-to-end rule | The advisory CLI check reports the original return, selected declaration, binding, guard, and macro invocation and replacement list. Changing the selected overload to optional produces complete coverage with no finding. Removing the declaration produces a localized `no_call_candidate` issue. |
 
 ## Reproduce
 
 ```sh
 cargo test --locked -p slopjeger-core --test preprocess
 cargo test --locked -p slopjeger-core --test lookup
+cargo test --locked -p slopjeger-cli --test cli lossy_conversion
 cargo test --workspace --locked
 ```
 
@@ -46,4 +47,28 @@ A gap carries its reason and original source location. The frontend exposes the 
 
 Lookup handles explicitly qualified calls in the outer body of a global free function. Arguments are named function parameters. Primitive types and empty records support conservative overload filtering. Visible same-signature declarations in the namespace contribute defaults to the same overload, with the first declaration serving as its source witness. An out-of-line redeclaration in the queried namespace can leave the overload set unresolved. A unique exact match can select a declaration when the other visible declarations are ruled out. A competing conversion, callback parameter, member call, alias, template overload, scope import or unsupported declaration can leave the call unresolved. The built-in models require the resolved standard type in the translation unit. The fixture supplies stand-ins for those declarations because preprocessing real system headers remains outside the supported subset.
 
-The CLI still runs the syntax preview. Project model loading, rule-level deduplication, JSON evidence for semantic uncertainty and the flagship diagnostic remain open.
+## CLI exit demonstration
+
+The tracked fixture is self-contained. Run the CLI with PATH empty from a scratch directory to compare the two reports that carry evidence.
+
+```sh
+cargo build --locked -p slopjeger-cli
+binary="$PWD/target/debug/slopjeger"
+fixtures="$PWD/crates/slopjeger-cli/tests/fixtures"
+demo="$(mktemp -d)"
+cp -R "$fixtures/lossy-conversion/." "$demo/"
+(cd "$demo" && env -i PATH= "$binary" check main.cpp --only errors.lossy-conversion --format json) > "$demo/report.json"
+cmp "$demo/report.json" "$fixtures/golden/lossy-conversion.json"
+```
+
+The expected overload produces one high-confidence advisory finding. Its primary range is `main.cpp` bytes `179..199`, covering `return std::nullopt;`. The selected declaration is in `include/api.hpp`. `OPEN(path)` in the entry and `io::open(x)` in the header are separate macro witnesses. Replacing only the active declaration's `std::expected<Value, Error>` result with `std::optional<Value>` gives a complete report with zero findings. Removing the active declaration gives zero findings and one `no_call_candidate` coverage issue at the original return. All three exit 0. The missing declaration exits 2 with `--strict-coverage`. [Finding report](../../crates/slopjeger-cli/tests/fixtures/golden/lossy-conversion.json) · [Unresolved report](../../crates/slopjeger-cli/tests/fixtures/golden/lossy-conversion-unresolved.json)
+
+The CLI tests cover the direct-call equivalent, empty optional construction, the configured `int` and `bool` contracts, a nonmatching signature, an unknown write, a nested lambda, overloaded negation, and parser recovery on either side of the entry function. They also verify active suppressions, exact original ranges, separate define contexts, include exclusions and byte limits, and byte-identical one- and four-worker reports. The five default syntax checks perform zero preprocessing runs.
+
+The check uses one explicit preprocessing context per selected entry. Included files outside positional selection can supply lookup evidence. Their functions are checked as primary locations when those files are selected as entries. The local flow check requires adjacent statements and a direct failure return. Lookup uses the bounded subset above, so unsupported preprocessing and unresolved contracts reduce coverage. [Rule contract](../rules/error-checks.md) · [Configuration](../configuration.md)
+
+Review regressions verify that an unreadable sibling affects only entries that search it, and that a syntax finding in an affected entry and a semantic finding in a valid sibling still appear. Cases for negation distinguish declarations visible before the guard through ordinary lookup or ADL from operators in unrelated namespaces or declared after the guard. Signed literals with whitespace or comments preserve the original return range. A macro-expanded success value remains clean under strict coverage. Local declarations and lookup barriers are indexed once per function and tested with out-of-order lookups and a generated function containing 1,000 conversion candidates.
+
+An optimized single-worker CLI run on generated functions repeating `auto rN = OPEN(path); if (!rN) return std::nullopt;` took 3.66 seconds at 2,000 pairs and 16.77 seconds at 4,000 pairs before the review fixes. After the fixes, medians of three runs were 0.124 seconds at 2,000 pairs, 0.259 seconds at 4,000 pairs, and 0.502 seconds at 8,000 pairs. These times include preprocessing, parsing and JSON output. The 2,000- and 4,000-pair reports were byte-identical before and after the fixes.
+
+The Linux run used Rust 1.95.0. All 81 workspace tests passed, along with formatting, Clippy, seven JSON schema checks and the diff check. G++ 13.3 accepted both values of `FEATURE` in C++23 with either the fixture stand-ins or the standard headers, as well as the negation and status controls. The locked dependency and feature trees contain no Pathologist, specialized IR or SQLite crates. Windows, Rust 1.90 and the hosted workflow still need evidence for this increment. The local Rust 1.90 installation attempt could not resolve the toolchain server.

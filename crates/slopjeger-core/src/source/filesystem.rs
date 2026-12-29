@@ -1,6 +1,6 @@
 use super::{
-    display_path, relative_path, source_extension, Excluded, Exclusions, Inventory, Snapshot,
-    SourceEntry,
+    display_path, relative_path, source_extension, ContextPath, Excluded, Exclusions, Inventory,
+    Snapshot, SourceEntry,
 };
 use std::collections::BTreeSet;
 use std::fs::{self, File, Metadata};
@@ -91,22 +91,28 @@ impl FilesystemSnapshot {
     }
 
     fn metadata(&self, path: &Path) -> io::Result<Metadata> {
+        self.unlinked_metadata(path)?.ok_or_else(|| {
+            at(
+                path,
+                io::Error::other("symbolic links and reparse points are outside scan scope"),
+            )
+        })
+    }
+
+    fn unlinked_metadata(&self, path: &Path) -> io::Result<Option<Metadata>> {
         let mut absolute = self.root.clone();
         let mut metadata = fs::symlink_metadata(&absolute).map_err(|error| at(path, error))?;
+        if is_link(&metadata) {
+            return Ok(None);
+        }
         for component in path {
             absolute.push(component);
             metadata = fs::symlink_metadata(&absolute).map_err(|error| at(path, error))?;
             if is_link(&metadata) {
-                return Err(at(
-                    path,
-                    io::Error::other("symbolic links and reparse points are outside scan scope"),
-                ));
+                return Ok(None);
             }
         }
-        if is_link(&metadata) {
-            return Err(outside(path));
-        }
-        Ok(metadata)
+        Ok(Some(metadata))
     }
 }
 
@@ -163,6 +169,47 @@ impl Snapshot for FilesystemSnapshot {
             }
         }
         Ok(inventory)
+    }
+    fn context_path(
+        &self,
+        path: &Path,
+        exclusions: &Exclusions,
+        extensions: &[String],
+    ) -> io::Result<Option<ContextPath>> {
+        let path = relative_path(path)?;
+        if exclusions.includes(&path) {
+            return Ok(None);
+        }
+        let metadata = match self.unlinked_metadata(&path) {
+            Ok(Some(metadata)) => metadata,
+            Ok(None) => return Ok(None),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        #[cfg(windows)]
+        if fs::canonicalize(self.root.join(&path))? != self.root.join(&path) {
+            // Match the spelling required by the primary inventory even on a
+            // case-insensitive filesystem.
+            return Ok(None);
+        }
+        if metadata.is_dir() {
+            Ok(Some(ContextPath::Directory))
+        } else if metadata.is_file() && source_extension(&path, extensions) {
+            Ok(Some(ContextPath::File(Box::new(SourceEntry {
+                path,
+                size: metadata.len(),
+                metadata: Some(metadata),
+            }))))
+        } else {
+            Ok(None)
+        }
     }
 
     fn read(&self, entry: &SourceEntry) -> io::Result<Vec<u8>> {

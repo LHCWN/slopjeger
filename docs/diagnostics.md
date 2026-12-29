@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-The syntax preview emits the [version 1 check report](schemas/check-report-v1.schema.json) and uses byte-range fingerprints for the current scan. See [M1a evidence](validation/M1a.md) for example reports and measured coverage. Cross-revision identity and semantic diagnostics are planned.
+The [version 1 check report](schemas/check-report-v1.schema.json) uses byte-range fingerprints for the current scan. The syntax and semantic reports share the same envelope. Semantic findings label related locations by role. Semantic coverage issues can include a `location` in the entry or in an included file, while `path` identifies the eligible entry affected by the issue. `coverage.stages.preprocessing` counts attempted entry runs. [Syntax evidence](validation/M1a.md) · [Semantic evidence](validation/M1b.md)
 
 Diagnostics must be useful both to a human and to an agent. One actionable issue should not be repeated by multiple rules. Prefer primary issue plus related evidence over N similar warnings.
 

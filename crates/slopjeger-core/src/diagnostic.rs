@@ -49,6 +49,8 @@ pub struct CoverageIssue {
     pub path: String,
     pub reason: &'static str,
     pub bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,17 +63,19 @@ pub struct Finding {
     pub path: String,
     pub range: SourceRange,
     pub message: &'static str,
-    pub evidence: Vec<&'static str>,
+    pub evidence: Vec<String>,
     pub related_locations: Vec<Location>,
     pub suggestion: &'static str,
     pub legitimate_if: &'static str,
     pub fingerprint: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Location {
     pub path: String,
     pub range: SourceRange,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -202,7 +206,7 @@ mod tests {
                 path: "fixture.cpp".to_owned(),
                 range: Coordinates::new("x").range(0..1),
                 message: "synthetic finding",
-                evidence: vec!["explicit synthetic evidence"],
+                evidence: vec!["explicit synthetic evidence".into()],
                 related_locations: vec![],
                 suggestion: "resolve the synthetic finding",
                 legitimate_if: "used in a test",

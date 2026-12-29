@@ -29,9 +29,21 @@ fn text(report: &Report, out: &mut impl Write, errors: &mut impl Write) -> io::R
             let start = &location.range.start;
             writeln!(
                 out,
-                "  related {}:{}:{}",
-                location.path, start.line, start.column
+                "  {} {}:{}:{}",
+                location.role.unwrap_or("related").replace('_', " "),
+                location.path,
+                start.line,
+                start.column,
             )?;
+        }
+        if finding
+            .related_locations
+            .iter()
+            .any(|location| location.role.is_some())
+        {
+            for evidence in &finding.evidence {
+                writeln!(out, "  {evidence}")?;
+            }
         }
         writeln!(out, "  {}", finding.suggestion)?;
     }
@@ -47,7 +59,16 @@ fn text(report: &Report, out: &mut impl Write, errors: &mut impl Write) -> io::R
         )?;
     }
     for issue in &report.coverage.issues {
-        writeln!(out, "{}: coverage {}", issue.path, issue.reason)?;
+        if let Some(location) = &issue.location {
+            let start = &location.range.start;
+            writeln!(
+                out,
+                "{}:{}:{}: coverage {}",
+                location.path, start.line, start.column, issue.reason
+            )?;
+        } else {
+            writeln!(out, "{}: coverage {}", issue.path, issue.reason)?;
+        }
     }
     if report.active_config.is_some() {
         let coverage = &report.coverage;

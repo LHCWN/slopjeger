@@ -1,13 +1,15 @@
 //! Direct-call lookup on a single complete preprocessing context.
+mod negation;
 mod scope;
 mod types;
 
 use super::preprocess::{CoverageReason, Origin, TranslationUnit};
+use negation::Negations;
 pub(crate) use scope::plain_identifier;
-use scope::{children, declarator_name, field, identifier, Name, ScopeIndex, Scopes};
+use scope::{children, declarator_name, field, identifier, Name, ScopeIndex, Scopes, Site};
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use tree_sitter::{Node, Tree};
 use types::Type;
 
@@ -31,7 +33,7 @@ pub struct SelectedCall {
     pub declaration: Declaration,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unresolved {
     Preprocessing(CoverageReason),
     ParserUnavailable,
@@ -51,6 +53,8 @@ pub struct Lookup<'a> {
     unit: &'a TranslationUnit,
     tree: Tree,
     index: OnceLock<ScopeIndex<'a>>,
+    locals: Mutex<BTreeMap<usize, LocalScope<'a>>>,
+    negations: OnceLock<Negations<'a>>,
 }
 
 struct Overload<'tree> {
@@ -75,11 +79,92 @@ impl<'a> Lookup<'a> {
             unit,
             tree,
             index: OnceLock::new(),
+            locals: Mutex::new(BTreeMap::new()),
+            negations: OnceLock::new(),
         })
     }
 
     pub fn tree(&self) -> &Tree {
         &self.tree
+    }
+
+    pub(crate) fn may_overload_negation(
+        &self,
+        body: Node<'_>,
+        guard: Node<'_>,
+        call: &SelectedCall,
+    ) -> bool {
+        let negations = self
+            .negations
+            .get_or_init(|| Negations::new(self.tree.root_node(), self.unit.text()));
+        negations.may_apply(
+            &self.scopes(),
+            body,
+            guard.start_byte(),
+            &call.declaration.signature.result,
+        )
+    }
+
+    pub(crate) fn function_result(&self, function: Node<'_>) -> Result<String> {
+        self.scopes().result_type(function, &[])
+    }
+
+    pub(crate) fn function_signature(
+        &self,
+        function: Node<'_>,
+        result: String,
+    ) -> Result<Signature> {
+        let scopes = self.scopes();
+        let (declarator, list) = function_declarator(function)?;
+        Ok(Signature {
+            name: identifier(field(declarator, "declarator")?, scopes.source)?.to_owned(),
+            parameters: parameters(list, scopes.source)?
+                .into_iter()
+                .map(|param| {
+                    scopes
+                        .parameter_type(param, &[])
+                        .map(|ty| ty.parameter_spelling())
+                })
+                .collect::<Result<_>>()?,
+            result,
+        })
+    }
+
+    /// The local rule calls this for a return adjacent to the call's binding,
+    /// with no declarations in the guard or the return's block.
+    pub(crate) fn resolve_nullopt(&self, expression: Node<'_>, call: Node<'_>) -> Result<()> {
+        let scopes = self.scopes();
+        let name = Name::parse(expression, scopes.source)?;
+        if name.parts != ["std", "nullopt"] {
+            return Err(Unresolved::UnsupportedSyntax);
+        }
+        if !name.absolute {
+            self.argument_types(call, &name, &[], &scopes)?;
+        }
+        let declarations = scopes.find(&["std"], "nullopt", expression.start_byte())?;
+        let [declaration] = declarations.as_slice() else {
+            return Err(Unresolved::NoCandidate);
+        };
+        if declaration.kind() != "declaration" || declaration.has_error() {
+            return Err(Unresolved::UnsupportedCandidate);
+        }
+        let mut declarator = scope::one_declarator(*declaration)?;
+        if declarator.kind() == "init_declarator" {
+            declarator = field(declarator, "declarator")?;
+        }
+        if identifier(declarator, scopes.source)? != "nullopt"
+            || scopes.record(field(*declaration, "type")?, &["std"], false)? != "std::nullopt_t"
+        {
+            return Err(Unresolved::UnsupportedCandidate);
+        }
+        Ok(())
+    }
+
+    fn scopes(&self) -> Scopes<'_, '_> {
+        let root = self.tree.root_node();
+        let source = self.unit.text();
+        let index = self.index.get_or_init(|| ScopeIndex::new(root, source));
+        Scopes::new(root, source, index)
     }
 
     /// Resolve the exact range of a call expression in the preprocessed text.
@@ -92,8 +177,14 @@ impl<'a> Lookup<'a> {
         let call = root
             .descendant_for_byte_range(bytes.start, bytes.end)
             .filter(|node| node.kind() == "call_expression" && node.byte_range() == bytes)
-            .filter(|node| !node.has_error())
             .ok_or(Unresolved::UnsupportedSyntax)?;
+        self.resolve_call_node(call)
+    }
+
+    pub(crate) fn resolve_call_node(&self, call: Node<'_>) -> Result<SelectedCall> {
+        if call.kind() != "call_expression" || call.has_error() {
+            return Err(Unresolved::UnsupportedSyntax);
+        }
 
         let source = self.unit.text();
         let callee = Name::parse(field(call, "function")?, source)?;
@@ -101,9 +192,8 @@ impl<'a> Lookup<'a> {
             return Err(Unresolved::UnsupportedSyntax);
         }
         let args = children(field(call, "arguments")?);
-        let index = self.index.get_or_init(|| ScopeIndex::new(root, source));
-        let scopes = Scopes::new(root, source, index);
-        let arguments = argument_types(call, &callee, &args, &scopes)?;
+        let scopes = self.scopes();
+        let arguments = self.argument_types(call, &callee, &args, &scopes)?;
 
         let (name, namespace) = callee
             .parts
@@ -211,12 +301,69 @@ impl<'a> Lookup<'a> {
             ));
         }
         let (_, declaration) = candidates.remove(0);
-        let origin = self.unit.origin(bytes).ok_or(Unresolved::UnmappedOrigin)?;
+        let origin = self
+            .unit
+            .origin(call.byte_range())
+            .ok_or(Unresolved::UnmappedOrigin)?;
         Ok(SelectedCall {
             origin,
             declaration,
         })
     }
+
+    fn argument_types(
+        &self,
+        call: Node<'_>,
+        callee: &Name<'_>,
+        args: &[Node<'_>],
+        scopes: &Scopes<'_, '_>,
+    ) -> Result<Vec<Type>> {
+        let (statement, body) = enclosing_statement(call)?;
+        use std::collections::btree_map::Entry;
+        let mut locals = self.locals.lock().expect("local scope cache");
+        let local = match locals.entry(body.start_byte()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(LocalScope::new(body, self.unit.text())?),
+        };
+        let before = statement.start_byte();
+        let args = args
+            .iter()
+            .map(|arg| identifier(*arg, scopes.source).map_err(|_| Unresolved::UnknownArgument))
+            .collect::<Result<Vec<_>>>()?;
+        if let Some((offset, reason)) = &local.barrier {
+            if *offset <= before {
+                return Err(reason.clone());
+            }
+        }
+        let qualifier = (!callee.absolute).then(|| callee.parts[0]);
+        if args.iter().copied().chain(qualifier).any(|name| {
+            local
+                .declarations
+                .get(name)
+                .is_some_and(|offset| *offset <= before)
+        }) {
+            return Err(Unresolved::UnknownArgument);
+        }
+        if qualifier.is_some_and(|name| local.parameters.contains_key(name)) {
+            return Err(Unresolved::UnsupportedSyntax);
+        }
+        args.into_iter()
+            .map(|arg| {
+                let site = local
+                    .parameters
+                    .get(arg)
+                    .ok_or(Unresolved::UnknownArgument)?;
+                let parameter = site.node(self.tree.root_node())?;
+                scopes
+                    .parameter_type(parameter, &[])
+                    .map_err(|_| Unresolved::UnknownArgument)
+            })
+            .collect()
+    }
+}
+
+pub(crate) fn spells_standard_nullopt(expression: Node<'_>, source: &str) -> bool {
+    Name::parse(expression, source).is_ok_and(|name| name.parts == ["std", "nullopt"])
 }
 
 fn declaration_end(item: Node<'_>, function: Node<'_>) -> usize {
@@ -286,85 +433,73 @@ fn accepts_arity(defaulted: &[bool], supplied: usize) -> bool {
     (required..=defaulted.len()).contains(&supplied)
 }
 
-fn argument_types(
-    call: Node<'_>,
-    callee: &Name<'_>,
-    args: &[Node<'_>],
-    scopes: &Scopes<'_, '_>,
-) -> Result<Vec<Type>> {
-    let (statement, body) = enclosing_statement(call)?;
-    let function = body.parent().ok_or(Unresolved::UnsupportedSyntax)?;
-    if function.kind() != "function_definition"
-        || function
-            .parent()
-            .is_none_or(|parent| parent.kind() != "translation_unit")
-        || field(function, "body")? != body
-    {
-        return Err(Unresolved::UnsupportedSyntax);
-    }
-    let (declarator, params) = function_declarator(function)?;
-    identifier(field(declarator, "declarator")?, scopes.source)?;
-    let parameters = parameters(params, scopes.source)?;
-    let args = args
-        .iter()
-        .map(|arg| identifier(*arg, scopes.source).map_err(|_| Unresolved::UnknownArgument))
-        .collect::<Result<Vec<_>>>()?;
+struct LocalScope<'s> {
+    parameters: BTreeMap<&'s str, Site>,
+    declarations: BTreeMap<&'s str, usize>,
+    barrier: Option<(usize, Unresolved)>,
+}
 
-    let shadows = |name: &str| {
-        args.contains(&name) || (!callee.absolute && callee.parts.first() == Some(&name))
-    };
-    for sibling in children(body)
-        .into_iter()
-        .take_while(|node| node.start_byte() <= statement.start_byte())
-    {
-        match sibling.kind() {
-            "declaration" | "enum_specifier" if scope::declaration_names_intact(sibling) => {
-                for name in scope::declared_names(sibling, scopes.source)? {
-                    if shadows(name) {
-                        return Err(Unresolved::UnknownArgument);
-                    }
+impl<'s> LocalScope<'s> {
+    fn new(body: Node<'_>, source: &'s str) -> Result<Self> {
+        let function = body.parent().ok_or(Unresolved::UnsupportedSyntax)?;
+        if function.kind() != "function_definition"
+            || function
+                .parent()
+                .is_none_or(|parent| parent.kind() != "translation_unit")
+            || field(function, "body")? != body
+        {
+            return Err(Unresolved::UnsupportedSyntax);
+        }
+        let (declarator, params) = function_declarator(function)?;
+        identifier(field(declarator, "declarator")?, source)?;
+        let mut local = Self {
+            parameters: BTreeMap::new(),
+            declarations: BTreeMap::new(),
+            barrier: None,
+        };
+        for parameter in parameters(params, source)? {
+            if let Some(decl) = parameter.child_by_field_name("declarator") {
+                if let Some(name) = declarator_name(decl, source)? {
+                    local.parameters.entry(name).or_insert(Site::new(parameter));
                 }
             }
-            // These statements cannot introduce a binding into the containing block.
-            "expression_statement"
-            | "return_statement"
-            | "compound_statement"
-            | "if_statement"
-            | "for_statement"
-            | "for_range_loop"
-            | "while_statement"
-            | "do_statement"
-            | "switch_statement"
-            | "try_statement"
-            | "throw_statement" => {}
-            _ => return Err(Unresolved::UnsupportedSyntax),
         }
-    }
-
-    let mut bindings = Vec::new();
-    for parameter in parameters {
-        if let Some(decl) = parameter.child_by_field_name("declarator") {
-            let Some(name) = declarator_name(decl, scopes.source)? else {
-                continue;
+        for statement in children(body) {
+            let names = match statement.kind() {
+                "declaration" | "enum_specifier" if scope::declaration_names_intact(statement) => {
+                    scope::declared_names(statement, source)
+                }
+                // These statements cannot introduce a binding into the containing block.
+                "expression_statement"
+                | "return_statement"
+                | "compound_statement"
+                | "if_statement"
+                | "for_statement"
+                | "for_range_loop"
+                | "while_statement"
+                | "do_statement"
+                | "switch_statement"
+                | "try_statement"
+                | "throw_statement" => continue,
+                _ => Err(Unresolved::UnsupportedSyntax),
             };
-            if !callee.absolute && callee.parts.first() == Some(&name) {
-                return Err(Unresolved::UnsupportedSyntax);
+            match names {
+                Ok(names) => {
+                    for name in names {
+                        local
+                            .declarations
+                            .entry(name)
+                            .or_insert(statement.start_byte());
+                    }
+                }
+                Err(reason) => {
+                    local.barrier = Some((statement.start_byte(), reason));
+                    break;
+                }
             }
-            bindings.push((name, parameter));
         }
+        Ok(local)
     }
-
-    args.iter()
-        .map(|arg| {
-            let (_, param) = bindings
-                .iter()
-                .find(|(name, _)| name == arg)
-                .ok_or(Unresolved::UnknownArgument)?;
-            scopes
-                .parameter_type(*param, &[])
-                .map_err(|_| Unresolved::UnknownArgument)
-        })
-        .collect()
 }
 
 fn enclosing_statement(call: Node<'_>) -> Result<(Node<'_>, Node<'_>)> {

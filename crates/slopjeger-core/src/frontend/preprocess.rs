@@ -6,8 +6,10 @@ mod origin;
 pub use origin::{Expansion, Origin, SourceSpan};
 
 use super::parse_cpp;
-use crate::dependencies::{resolve_include, Target};
-use crate::source::{relative_path, Inventory, Snapshot, SourceEntry};
+use crate::dependencies::{resolve_include, resolve_include_with, Target};
+use crate::source::{
+    relative_path, source_extension, ContextPath, Exclusions, Inventory, Snapshot, SourceEntry,
+};
 use lexer::{splice_end, Kind, Lexer, Line, Token};
 use origin::Origins;
 use std::collections::{BTreeMap, BTreeSet};
@@ -149,6 +151,7 @@ pub struct TranslationUnit {
     gap: Option<CoverageGap>,
     output: String,
     origins: Origins,
+    sources: BTreeMap<Arc<Path>, Arc<str>>,
 }
 
 impl TranslationUnit {
@@ -180,11 +183,16 @@ impl TranslationUnit {
         }
         self.origins.lookup(bytes)
     }
+
+    pub(crate) fn source(&self, path: &Path) -> Option<&str> {
+        self.sources.get(path).map(AsRef::as_ref)
+    }
 }
 
 pub struct Preprocessor<'a> {
     snapshot: &'a dyn Snapshot,
     files: BTreeMap<&'a Path, &'a SourceEntry>,
+    context_paths: Option<(&'a Exclusions, &'a [String])>,
 }
 
 impl<'a> Preprocessor<'a> {
@@ -197,11 +205,74 @@ impl<'a> Preprocessor<'a> {
                 .iter()
                 .map(|entry| (entry.path.as_path(), entry))
                 .collect(),
+            context_paths: None,
+        }
+    }
+
+    pub(crate) fn with_context_paths(
+        mut self,
+        exclusions: &'a Exclusions,
+        extensions: &'a [String],
+    ) -> Self {
+        self.context_paths = Some((exclusions, extensions));
+        self
+    }
+
+    fn include_entry(
+        &self,
+        from: &Path,
+        literal: &str,
+        roots: &[PathBuf],
+    ) -> Result<SourceEntry, CoverageReason> {
+        let mut found = None;
+        let target = if let Some((exclusions, extensions)) = self.context_paths {
+            let probe = |path: &Path| self.snapshot.context_path(path, exclusions, extensions);
+            resolve_include_with(
+                from,
+                literal,
+                roots,
+                |path| {
+                    found = match self.files.get(path) {
+                        Some(&entry) => Some(entry.clone()),
+                        None if source_extension(path, extensions) => match probe(path)? {
+                            Some(ContextPath::File(entry)) => Some(*entry),
+                            _ => None,
+                        },
+                        None => None,
+                    };
+                    Ok(found.is_some())
+                },
+                |path| Ok(matches!(probe(path)?, Some(ContextPath::Directory))),
+            )
+            .map_err(|_| CoverageReason::ReadFailed)?
+        } else {
+            resolve_include(from, literal, roots, &self.files)
+        };
+        match target {
+            Target::Resolved(path) => found
+                .or_else(|| self.files.get(path.as_path()).map(|&entry| entry.clone()))
+                .ok_or(CoverageReason::MissingEntry),
+            Target::Missing => Err(CoverageReason::MissingInclude),
+            _ => Err(CoverageReason::UnsupportedInclude),
         }
     }
 
     pub fn run(&self, entry: &Path, context: &Context, limits: Limits) -> TranslationUnit {
+        self.run_with_entry(entry, context, limits, None)
+    }
+
+    pub(crate) fn run_with_entry(
+        &self,
+        entry: &Path,
+        context: &Context,
+        limits: Limits,
+        text: Option<&str>,
+    ) -> TranslationUnit {
         let entry = relative_path(entry).unwrap_or_else(|_| entry.to_owned());
+        let sources = text
+            .into_iter()
+            .map(|text| (Arc::from(entry.as_path()), Arc::from(text)))
+            .collect();
         let mut run = Run {
             provider: self,
             limits,
@@ -229,13 +300,19 @@ impl<'a> Preprocessor<'a> {
                 gap: None,
                 output: String::new(),
                 origins: Origins::default(),
+                sources,
             },
         };
         let at = SourceSpan {
             path: Arc::from(entry.as_path()),
             bytes: 0..0,
         };
-        run.unit.gap = run.file(&entry, &at, 0).err();
+        run.unit.gap = self
+            .files
+            .get(entry.as_path())
+            .ok_or_else(|| gap(CoverageReason::MissingEntry, &at))
+            .and_then(|entry| run.file(entry, &at, 0))
+            .err();
         run.unit.stats.output_bytes = run.unit.output.len();
         run.unit
     }
@@ -385,15 +462,11 @@ impl Run<'_, '_> {
             && !self.undefined_target_macros.contains(name)
     }
 
-    fn file(&mut self, path: &Path, at: &SourceSpan, depth: usize) -> Step {
+    fn file(&mut self, entry: &SourceEntry, at: &SourceSpan, depth: usize) -> Step {
+        let path = entry.path.as_path();
         if self.once.contains(path) {
             return Ok(());
         }
-        let entry = self
-            .provider
-            .files
-            .get(path)
-            .ok_or_else(|| gap(CoverageReason::MissingEntry, at))?;
         if depth > self.limits.include_depth.min(64) {
             return Err(gap(CoverageReason::IncludeDepthLimit, at));
         }
@@ -408,17 +481,28 @@ impl Run<'_, '_> {
         }
         self.unit.stats.file_visits += 1;
         self.unit.stats.input_bytes += entry.size;
-        let bytes = self
-            .provider
-            .snapshot
-            .read(entry)
-            .ok()
-            .filter(|bytes| bytes.len() as u64 == entry.size)
-            .ok_or_else(|| gap(CoverageReason::ReadFailed, at))?;
-        let text = String::from_utf8(bytes).map_err(|_| gap(CoverageReason::InvalidUtf8, at))?;
+        let text = if let Some(text) = self.unit.sources.get(path) {
+            if text.len() as u64 != entry.size {
+                return Err(gap(CoverageReason::ReadFailed, at));
+            }
+            Arc::clone(text)
+        } else {
+            let bytes = self
+                .provider
+                .snapshot
+                .read(entry)
+                .ok()
+                .filter(|bytes| bytes.len() as u64 == entry.size)
+                .ok_or_else(|| gap(CoverageReason::ReadFailed, at))?;
+            let text: Arc<str> = Arc::from(
+                String::from_utf8(bytes).map_err(|_| gap(CoverageReason::InvalidUtf8, at))?,
+            );
+            self.unit.sources.insert(Arc::from(path), Arc::clone(&text));
+            text
+        };
         let file = File {
             path: Arc::from(path),
-            text: Arc::from(text),
+            text,
         };
         let bytes = file.text.as_bytes();
         if let Some(offset) = file
@@ -523,22 +607,15 @@ impl Run<'_, '_> {
         };
         let site = file.span(literal.clone());
         let text = &file.text[literal.clone()];
-        match resolve_include(
-            &file.path,
-            text,
-            &self.unit.context.include_roots,
-            &self.provider.files,
-        ) {
-            Target::Resolved(target) => {
-                self.unit.includes.push(IncludeSite {
-                    literal: site.clone(),
-                    target: target.clone(),
-                });
-                self.file(&target, &site, depth + 1)
-            }
-            Target::Missing => Err(gap(CoverageReason::MissingInclude, &site)),
-            _ => Err(gap(CoverageReason::UnsupportedInclude, &site)),
-        }
+        let entry = self
+            .provider
+            .include_entry(&file.path, text, &self.unit.context.include_roots)
+            .map_err(|reason| gap(reason, &site))?;
+        self.unit.includes.push(IncludeSite {
+            literal: site.clone(),
+            target: entry.path.clone(),
+        });
+        self.file(&entry, &site, depth + 1)
     }
 
     fn branch(

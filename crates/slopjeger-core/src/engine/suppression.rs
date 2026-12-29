@@ -4,18 +4,16 @@ use crate::diagnostic::{Location, ReportError, Suppression};
 use crate::rules;
 use crate::source::Coordinates;
 use std::collections::BTreeMap;
-use tree_sitter::Node;
 
 const PREFIX: &str = "slopjeger-ignore-next-line";
 
 pub(super) fn collect(
-    node: Node<'_>,
+    mut bytes: std::ops::Range<usize>,
     text: &str,
     coordinates: &Coordinates,
-    directives: &mut Vec<Suppression>,
     report: &mut FileReport,
+    accept: impl Fn(Option<&str>) -> bool,
 ) {
-    let mut bytes = node.byte_range();
     if text.as_bytes().get(bytes.end - 1..bytes.end + 1) == Some(b"\r\n") {
         bytes.end -= 1;
     }
@@ -50,8 +48,11 @@ pub(super) fn collect(
         .strip_prefix('[')
         .and_then(|value| value.split_once("]:"))
         .and_then(|(rule, reason)| rules::get(rule).map(|rule| (rule.id, reason.trim())));
+    if !accept(parsed.map(|(id, _)| id)) {
+        return;
+    }
     if let Some((rule_id, reason)) = parsed.filter(|(_, reason)| standalone && !reason.is_empty()) {
-        directives.push(Suppression {
+        report.suppressions.push(Suppression {
             rule_id,
             path: report.path.clone(),
             range,
@@ -68,20 +69,18 @@ pub(super) fn collect(
             location: Some(Location {
                 path: report.path.clone(),
                 range,
+                role: None,
             }),
         });
     }
 }
 
-pub(super) fn apply(
-    mut directives: Vec<Suppression>,
-    settings: &Settings,
-    result: &mut FileReport,
-) {
+pub(super) fn apply(settings: &Settings, result: &mut FileReport) {
+    let directives = &mut result.suppressions;
     let mut by_line = BTreeMap::new();
     for (index, directive) in directives.iter_mut().enumerate() {
         if settings.active.rules.contains_key(directive.rule_id) {
-            if !result.reasons.is_empty() {
+            if !result.reasons.is_empty() || !result.issues.is_empty() {
                 directive.status = "unverified";
             }
             by_line.insert((directive.rule_id, directive.range.start.line + 1), index);
@@ -97,8 +96,7 @@ pub(super) fn apply(
         directives[index].matches.push(finding.fingerprint.clone());
         false
     });
-    for directive in &mut directives {
+    for directive in directives {
         directive.matches.sort_unstable();
     }
-    result.suppressions = directives;
 }

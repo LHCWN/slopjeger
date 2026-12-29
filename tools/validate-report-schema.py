@@ -14,7 +14,10 @@ def main():
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema)
-    for name in ("advisory", "blocking", "clean", "failure", "suppressed"):
+    for name in (
+        "advisory", "blocking", "clean", "failure", "suppressed",
+        "lossy-conversion", "lossy-conversion-unresolved",
+    ):
         report = GOLDENS / f"{name}.json"
         validator.validate(json.loads(report.read_text(encoding="utf-8")))
         print(f"{report.name}: valid")
