@@ -28,7 +28,7 @@
 
 ## M1b — prove the flagship path
 
-[Frontend implementation and validation progress](../validation/M1b.md)
+[Frontend, lookup and model validation progress](../validation/M1b.md)
 
 | Package | Work and artifacts | Pass condition |
 | --- | --- | --- |

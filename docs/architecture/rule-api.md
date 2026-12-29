@@ -17,6 +17,12 @@ Reuse successful Pathologist function-model ideas and tested library knowledge, 
 
 Prefer declarative typed Rust structs and a versioned small TOML/JSON schema. Built-in models for selected standard library calls/types, GoogleTest idioms, project/LLVM/Abseil error adapters only after their contracts are verified. Allow project-defined models in config; validate signatures, conflicting definitions, scope, success conventions and provenance. Prefer a matching exact project signature over a broader built-in pattern. Reject contradictory definitions for the same identity or equally specific matches. Do not assume all similarly named APIs share a contract. Do not parse an arbitrary effect language, simulate aliasing, infer generic memory transfer, or import the solver-specific portion of a Pathologist Function Model. A documented unknown model is preferable to a false assumption. Model-driven diagnostics cite the concrete matched declaration/model and supported flow.
 
+### Implemented registry
+
+The core registry takes typed entries keyed by a namespace-qualified name, all declared parameter types and the result type. It normalizes leading global qualification, the position of `const` and top-level `const` on by-value parameters. It retains pointee and reference qualifiers. An empty parameter list and a sole `void` spell the same signature. Configured type spellings exclude declaration specifiers such as `static` and `extern`. Configured status contracts declare the success value for an `int` or a `bool` result. Conflicting entries for the same normalized signature fail validation.
+
+Model selection takes a selected call from the lookup API. An exact configured entry takes precedence over the built-in contracts for resolved `std::expected` and `std::optional` result types. The selected call carries the declaration and the model records its provenance. Project policy file integration is pending the semantic rule.
+
 ## Rule interface and requirements
 
 Suggested shape (refine ownership in ADR):

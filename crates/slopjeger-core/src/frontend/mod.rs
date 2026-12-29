@@ -1,6 +1,7 @@
 // Adapted from Pathologist, copyright (c) 2024 trace contributors.
 // See LICENSE-Pathologist and THIRD_PARTY.md.
 mod line_map;
+pub mod lookup;
 pub mod preprocess;
 pub use line_map::{LineMap, LineMapEntry, MapError};
 use std::cell::RefCell;

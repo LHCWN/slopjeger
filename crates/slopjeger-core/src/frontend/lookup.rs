@@ -1,0 +1,395 @@
+//! Direct-call lookup on a single complete preprocessing context.
+mod scope;
+mod types;
+
+use super::preprocess::{CoverageReason, Origin, TranslationUnit};
+pub(crate) use scope::plain_identifier;
+use scope::{children, declarator_name, field, identifier, Name, ScopeIndex, Scopes};
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::sync::OnceLock;
+use tree_sitter::{Node, Tree};
+use types::Type;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Signature {
+    /// Canonical namespace-qualified name, with no leading `::`.
+    pub name: String,
+    pub parameters: Vec<String>,
+    pub result: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Declaration {
+    pub signature: Signature,
+    pub origin: Origin,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectedCall {
+    pub origin: Origin,
+    pub declaration: Declaration,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unresolved {
+    Preprocessing(CoverageReason),
+    ParserUnavailable,
+    UnsupportedSyntax,
+    UnknownArgument,
+    NoCandidate,
+    /// A visible declaration or name lookup feature can affect selection.
+    UnsupportedCandidate,
+    /// These declarations may compete. Conversion ranking is unavailable.
+    Candidates(Vec<Declaration>),
+    UnmappedOrigin,
+}
+
+type Result<T> = std::result::Result<T, Unresolved>;
+
+pub struct Lookup<'a> {
+    unit: &'a TranslationUnit,
+    tree: Tree,
+    index: OnceLock<ScopeIndex<'a>>,
+}
+
+struct Overload<'tree> {
+    declarations: Vec<(Node<'tree>, Node<'tree>)>,
+    defaulted: Vec<bool>,
+    exact: bool,
+}
+
+struct WrittenDeclaration<'tree> {
+    item: Node<'tree>,
+    function: Node<'tree>,
+    parameters: Vec<Node<'tree>>,
+}
+
+impl<'a> Lookup<'a> {
+    pub fn new(unit: &'a TranslationUnit) -> Result<Self> {
+        if let Some(gap) = unit.coverage_gap() {
+            return Err(Unresolved::Preprocessing(gap.reason));
+        }
+        let tree = unit.parse().ok_or(Unresolved::ParserUnavailable)?;
+        Ok(Self {
+            unit,
+            tree,
+            index: OnceLock::new(),
+        })
+    }
+
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
+    /// Resolve the exact range of a call expression in the preprocessed text.
+    /// The returned evidence uses original snapshot byte ranges.
+    pub fn resolve_call(&self, bytes: Range<usize>) -> Result<SelectedCall> {
+        if bytes.is_empty() || self.unit.text().get(bytes.clone()).is_none() {
+            return Err(Unresolved::UnsupportedSyntax);
+        }
+        let root = self.tree.root_node();
+        let call = root
+            .descendant_for_byte_range(bytes.start, bytes.end)
+            .filter(|node| node.kind() == "call_expression" && node.byte_range() == bytes)
+            .filter(|node| !node.has_error())
+            .ok_or(Unresolved::UnsupportedSyntax)?;
+
+        let source = self.unit.text();
+        let callee = Name::parse(field(call, "function")?, source)?;
+        if callee.parts.len() < 2 && !callee.absolute {
+            return Err(Unresolved::UnsupportedSyntax);
+        }
+        let args = children(field(call, "arguments")?);
+        let index = self.index.get_or_init(|| ScopeIndex::new(root, source));
+        let scopes = Scopes::new(root, source, index);
+        let arguments = argument_types(call, &callee, &args, &scopes)?;
+
+        let (name, namespace) = callee
+            .parts
+            .split_last()
+            .ok_or(Unresolved::UnsupportedSyntax)?;
+        let before = call.start_byte();
+        let mut possible_defaults = BTreeMap::new();
+        let mut declarations = Vec::new();
+        for item in scopes.find_call(namespace, name, before)? {
+            let (function, list) =
+                function_declarator(item).map_err(|_| Unresolved::UnsupportedCandidate)?;
+            if identifier(field(function, "declarator")?, source)? != *name {
+                return Err(Unresolved::UnsupportedCandidate);
+            }
+            let parameters =
+                parameters(list, source).map_err(|_| Unresolved::UnsupportedCandidate)?;
+            if arguments.len() > parameters.len() {
+                continue;
+            }
+            let defaults = possible_defaults
+                .entry(parameters.len())
+                .or_insert_with(|| vec![false; parameters.len()]);
+            accumulate_defaults(defaults, &parameters);
+            declarations.push(WrittenDeclaration {
+                item,
+                function,
+                parameters,
+            });
+        }
+
+        let mut overloads = BTreeMap::new();
+        for WrittenDeclaration {
+            item,
+            function,
+            parameters,
+        } in declarations
+        {
+            // Even defaults from different overloads cannot make this arity
+            // viable if a required position has no visible default at all.
+            if !accepts_arity(&possible_defaults[&parameters.len()], arguments.len()) {
+                continue;
+            }
+
+            let parameter_types = parameters
+                .iter()
+                .map(|param| scopes.parameter_type(*param, namespace))
+                .collect::<Result<Vec<_>>>()
+                .map_err(|_| Unresolved::UnsupportedCandidate)?;
+            let paired = arguments.iter().zip(&parameter_types);
+            if paired.clone().any(|(arg, param)| arg.disjoint(param)) {
+                continue;
+            }
+
+            let exact = paired.into_iter().all(|(arg, param)| arg.exact_for(param));
+            let key: Vec<_> = parameter_types
+                .iter()
+                .map(Type::parameter_spelling)
+                .collect();
+            let overload = overloads.entry(key).or_insert_with(|| Overload {
+                declarations: Vec::new(),
+                defaulted: vec![false; parameters.len()],
+                exact,
+            });
+            accumulate_defaults(&mut overload.defaulted, &parameters);
+            overload.declarations.push((item, function));
+        }
+
+        let mut overloads: Vec<_> = overloads.into_iter().collect();
+        overloads.sort_by_key(|(_, overload)| overload.declarations[0].0.start_byte());
+        let mut candidates = Vec::new();
+        for (parameters, overload) in overloads {
+            if !accepts_arity(&overload.defaulted, arguments.len()) {
+                continue;
+            }
+            let (item, function) = overload.declarations[0];
+            let result = scopes.result_type(item, namespace)?;
+            for &(declaration, _) in &overload.declarations[1..] {
+                if scopes.result_type(declaration, namespace)? != result {
+                    return Err(Unresolved::UnsupportedCandidate);
+                }
+            }
+            let origin = self
+                .unit
+                .origin(item.start_byte()..declaration_end(item, function))
+                .ok_or(Unresolved::UnmappedOrigin)?;
+            candidates.push((
+                overload.exact,
+                Declaration {
+                    signature: Signature {
+                        name: callee.parts.join("::"),
+                        parameters,
+                        result,
+                    },
+                    origin,
+                },
+            ));
+        }
+
+        if candidates.is_empty() {
+            return Err(Unresolved::NoCandidate);
+        }
+        if !matches!(candidates.as_slice(), [(true, _)]) {
+            return Err(Unresolved::Candidates(
+                candidates.into_iter().map(|(_, decl)| decl).collect(),
+            ));
+        }
+        let (_, declaration) = candidates.remove(0);
+        let origin = self.unit.origin(bytes).ok_or(Unresolved::UnmappedOrigin)?;
+        Ok(SelectedCall {
+            origin,
+            declaration,
+        })
+    }
+}
+
+fn declaration_end(item: Node<'_>, function: Node<'_>) -> usize {
+    if item.kind() == "function_definition" {
+        function.end_byte()
+    } else {
+        item.end_byte()
+    }
+}
+
+fn function_declarator(item: Node<'_>) -> Result<(Node<'_>, Node<'_>)> {
+    if !matches!(item.kind(), "declaration" | "function_definition") {
+        return Err(Unresolved::UnsupportedSyntax);
+    }
+    let function = scope::one_declarator(item)?;
+    if function.kind() != "function_declarator" || function.has_error() {
+        return Err(Unresolved::UnsupportedSyntax);
+    }
+    let list = field(function, "parameters")?;
+    if children(function) != [field(function, "declarator")?, list] {
+        return Err(Unresolved::UnsupportedSyntax);
+    }
+    Ok((function, list))
+}
+
+fn parameters<'tree>(list: Node<'tree>, source: &str) -> Result<Vec<Node<'tree>>> {
+    let params = children(list);
+    // The variadic marker can be anonymous in the CST.
+    if list
+        .children(&mut list.walk())
+        .any(|token| token.kind() == "...")
+        || params.iter().any(|param| {
+            !matches!(
+                param.kind(),
+                "parameter_declaration" | "optional_parameter_declaration"
+            )
+        })
+    {
+        return Err(Unresolved::UnsupportedSyntax);
+    }
+    if let [param] = params.as_slice() {
+        let ty = field(*param, "type")?;
+        if param.kind() == "parameter_declaration"
+            && ty.kind() == "primitive_type"
+            && &source[ty.byte_range()] == "void"
+            && children(*param) == [ty]
+        {
+            return Ok(Vec::new());
+        }
+    }
+    Ok(params)
+}
+
+fn accumulate_defaults(defaults: &mut [bool], parameters: &[Node<'_>]) {
+    for (has_default, parameter) in defaults.iter_mut().zip(parameters) {
+        *has_default |= parameter.kind() == "optional_parameter_declaration";
+    }
+}
+
+// Adapted from Pathologist trace-ir/src/symbol.rs, Function::takes_argument_count.
+// Copyright (c) 2024 trace contributors. See LICENSE-Pathologist and THIRD_PARTY.md.
+fn accepts_arity(defaulted: &[bool], supplied: usize) -> bool {
+    let required = defaulted
+        .iter()
+        .rposition(|has_default| !has_default)
+        .map_or(0, |last| last + 1);
+    (required..=defaulted.len()).contains(&supplied)
+}
+
+fn argument_types(
+    call: Node<'_>,
+    callee: &Name<'_>,
+    args: &[Node<'_>],
+    scopes: &Scopes<'_, '_>,
+) -> Result<Vec<Type>> {
+    let (statement, body) = enclosing_statement(call)?;
+    let function = body.parent().ok_or(Unresolved::UnsupportedSyntax)?;
+    if function.kind() != "function_definition"
+        || function
+            .parent()
+            .is_none_or(|parent| parent.kind() != "translation_unit")
+        || field(function, "body")? != body
+    {
+        return Err(Unresolved::UnsupportedSyntax);
+    }
+    let (declarator, params) = function_declarator(function)?;
+    identifier(field(declarator, "declarator")?, scopes.source)?;
+    let parameters = parameters(params, scopes.source)?;
+    let args = args
+        .iter()
+        .map(|arg| identifier(*arg, scopes.source).map_err(|_| Unresolved::UnknownArgument))
+        .collect::<Result<Vec<_>>>()?;
+
+    let shadows = |name: &str| {
+        args.contains(&name) || (!callee.absolute && callee.parts.first() == Some(&name))
+    };
+    for sibling in children(body)
+        .into_iter()
+        .take_while(|node| node.start_byte() <= statement.start_byte())
+    {
+        match sibling.kind() {
+            "declaration" | "enum_specifier" if scope::declaration_names_intact(sibling) => {
+                for name in scope::declared_names(sibling, scopes.source)? {
+                    if shadows(name) {
+                        return Err(Unresolved::UnknownArgument);
+                    }
+                }
+            }
+            // These statements cannot introduce a binding into the containing block.
+            "expression_statement"
+            | "return_statement"
+            | "compound_statement"
+            | "if_statement"
+            | "for_statement"
+            | "for_range_loop"
+            | "while_statement"
+            | "do_statement"
+            | "switch_statement"
+            | "try_statement"
+            | "throw_statement" => {}
+            _ => return Err(Unresolved::UnsupportedSyntax),
+        }
+    }
+
+    let mut bindings = Vec::new();
+    for parameter in parameters {
+        if let Some(decl) = parameter.child_by_field_name("declarator") {
+            let Some(name) = declarator_name(decl, scopes.source)? else {
+                continue;
+            };
+            if !callee.absolute && callee.parts.first() == Some(&name) {
+                return Err(Unresolved::UnsupportedSyntax);
+            }
+            bindings.push((name, parameter));
+        }
+    }
+
+    args.iter()
+        .map(|arg| {
+            let (_, param) = bindings
+                .iter()
+                .find(|(name, _)| name == arg)
+                .ok_or(Unresolved::UnknownArgument)?;
+            scopes
+                .parameter_type(*param, &[])
+                .map_err(|_| Unresolved::UnknownArgument)
+        })
+        .collect()
+}
+
+fn enclosing_statement(call: Node<'_>) -> Result<(Node<'_>, Node<'_>)> {
+    let mut node = call;
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            "compound_statement"
+                if matches!(
+                    node.kind(),
+                    "expression_statement" | "return_statement" | "declaration"
+                ) && !node.has_error() =>
+            {
+                return Ok((node, parent));
+            }
+            "parenthesized_expression"
+            | "expression_statement"
+            | "return_statement"
+            | "init_declarator"
+            | "declaration" => node = parent,
+            _ => break,
+        }
+    }
+    Err(Unresolved::UnsupportedSyntax)
+}
+
+pub(crate) fn canonical_type(spelling: &str, parameter: bool) -> Option<String> {
+    types::canonical_type(spelling, parameter)
+}

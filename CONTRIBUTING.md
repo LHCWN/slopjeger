@@ -27,6 +27,7 @@ The branch-clone fixture should report one advisory finding and exit 0. Exit 1 i
 | Raw parsing and origin records | `cargo test --locked -p slopjeger-core --test frontend` |
 | Include graph | `cargo test --locked -p slopjeger-core --test dependencies` |
 | Preprocessing contexts and source maps | `cargo test --locked -p slopjeger-core --test preprocess` |
+| Qualified call lookup and models | `cargo test --locked -p slopjeger-core --test lookup` |
 | Preview rules | `cargo test --locked -p slopjeger-core --test syntax` |
 | CLI, suppressions and JSON goldens | `cargo test --locked -p slopjeger-cli --test cli` |
 | Standalone frontend probes | `cargo test --locked -p slopjeger-core --example parser_probe --example semantic_probe` |
