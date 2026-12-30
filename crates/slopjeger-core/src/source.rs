@@ -1,11 +1,13 @@
 mod exclusions;
 mod filesystem;
+mod git;
 
 pub use exclusions::Exclusions;
 pub use filesystem::FilesystemSnapshot;
+pub use git::{GitRevisionSnapshot, GitSnapshots};
 
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io;
 use std::ops::Range;
@@ -82,16 +84,8 @@ fn display_component(name: &OsStr) -> String {
     }
     #[cfg(unix)]
     {
-        use std::fmt::Write as _;
         use std::os::unix::ffi::OsStrExt;
-        let mut escaped = String::new();
-        for chunk in name.as_bytes().utf8_chunks() {
-            escaped.push_str(&chunk.valid().replace('%', "%25").replace('\\', "%5C"));
-            for byte in chunk.invalid() {
-                write!(escaped, "%{byte:02X}").unwrap();
-            }
-        }
-        escaped
+        display_path_bytes(name.as_bytes())
     }
     #[cfg(windows)]
     {
@@ -106,6 +100,24 @@ fn display_component(name: &OsStr) -> String {
     }
     #[cfg(not(any(unix, windows)))]
     name.to_string_lossy().into_owned()
+}
+
+pub(crate) fn display_path_bytes(path: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let mut escaped = String::new();
+    for chunk in path.utf8_chunks() {
+        escaped.push_str(&chunk.valid().replace('%', "%25").replace('\\', "%5C"));
+        for byte in chunk.invalid() {
+            write!(escaped, "%{byte:02X}").unwrap();
+        }
+    }
+    escaped
+}
+
+fn path_bytes(path: &Path) -> Vec<u8> {
+    let parts: Vec<_> = path.iter().map(OsStr::as_encoded_bytes).collect();
+    parts.join(&b'/')
 }
 
 pub(crate) fn relative_path(path: &Path) -> io::Result<PathBuf> {
@@ -135,6 +147,30 @@ pub(crate) fn source_extension(path: &Path, extensions: &[String]) -> bool {
         })
 }
 
+fn in_selection(scopes: &BTreeSet<PathBuf>, path: &Path) -> bool {
+    scopes.is_empty()
+        || scopes
+            .iter()
+            .any(|scope| scope.starts_with(path) || path.starts_with(scope))
+}
+
+fn path_below<'a>(path: &'a [u8], parent: &[u8]) -> Option<&'a [u8]> {
+    if parent.is_empty() {
+        Some(path)
+    } else if path == parent {
+        Some(&[])
+    } else {
+        path.strip_prefix(parent)?.strip_prefix(b"/")
+    }
+}
+
+fn in_raw_selection(scopes: &[Vec<u8>], path: &[u8], subtree: bool) -> bool {
+    scopes.is_empty()
+        || scopes.iter().any(|scope| {
+            path_below(path, scope).is_some() || (subtree && path_below(scope, path).is_some())
+        })
+}
+
 #[derive(Debug, Clone)]
 pub struct SourceEntry {
     pub path: PathBuf,
@@ -152,6 +188,59 @@ pub struct Excluded {
 pub struct Inventory {
     pub files: Vec<SourceEntry>,
     pub excluded: Vec<Excluded>,
+    pub unrepresentable: Vec<UnrepresentableSource>,
+    pub discovery_errors: Vec<DiscoveryError>,
+    /// Include lookup needs provider probes for paths missing from this inventory.
+    pub requires_context_probes: bool,
+}
+
+/// An area where the provider could not determine all eligible source paths.
+#[derive(Clone, Debug)]
+pub struct DiscoveryError {
+    /// Root-relative path bytes with forward slashes. None denotes the whole scope.
+    pub path: Option<Vec<u8>>,
+    pub subtree: bool,
+    pub message: String,
+}
+
+impl DiscoveryError {
+    fn at(path: Vec<u8>, subtree: bool, error: impl std::fmt::Display) -> Self {
+        let shown = display_path_bytes(&path);
+        let shown = if shown.is_empty() { "." } else { &shown };
+        Self {
+            path: Some(path),
+            subtree,
+            message: format!("{shown}: {error}"),
+        }
+    }
+
+    fn global(error: impl std::fmt::Display) -> Self {
+        Self {
+            path: None,
+            subtree: true,
+            message: error.to_string(),
+        }
+    }
+
+    fn in_scope(&self, scopes: &[Vec<u8>], exclusions: &Exclusions) -> bool {
+        self.path.as_ref().is_none_or(|path| {
+            !exclusions.includes_raw(path) && in_raw_selection(scopes, path, self.subtree)
+        })
+    }
+
+    fn affects(&self, path: &[u8]) -> bool {
+        self.path
+            .as_ref()
+            .is_none_or(|area| path == area || (self.subtree && path_below(path, area).is_some()))
+    }
+}
+
+/// An eligible source path that cannot be represented on the host.
+#[derive(Clone, Debug)]
+pub struct UnrepresentableSource {
+    /// Original root-relative Git path, with forward slash separators.
+    pub path: Vec<u8>,
+    pub size: Option<u64>,
 }
 
 /// A path that may supply include context outside the primary selection.
@@ -160,10 +249,14 @@ pub enum ContextPath {
     File(Box<SourceEntry>),
 }
 
-/// The two providers share root-relative paths, inventory policies and byte
+/// Providers share root-relative paths, inventory policies and byte
 /// budgets. Implementations must keep reads within the snapshot namespace.
 pub trait Snapshot: Sync {
     fn inventory(&self, exclusions: &Exclusions, extensions: &[String]) -> io::Result<Inventory>;
+    /// Whether includes need provider probes even in a project-wide scan.
+    fn requires_context_probes(&self) -> bool {
+        false
+    }
     /// Probe a root-relative include path under the scan's source policies.
     fn context_path(
         &self,

@@ -3,4 +3,4 @@ members = ["crates/slopjeger-core", "crates/slopjeger-cli"]
 resolver = "2"
 
 [workspace.package]
-rust-version = "1.90"
+rust-version = "1.95.0"

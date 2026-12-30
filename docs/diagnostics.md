@@ -6,6 +6,8 @@ The [version 1 check report](schemas/check-report-v1.schema.json) uses byte-rang
 
 Project analysis adds the optional `project` object. It records whether the full project scope was analyzed. Depending on the enabled checks, it also includes declarations, typed edges, cycle witnesses and error cohorts. A cycle refers to zero-based indices in `project.edges`. Each cohort records coverage within its own configured paths. `coverage.stages.project_index` counts eligible entries that supplied a parsed project fragment. The `conventions` command shares the envelope and sets `mode` to `conventions`. [Project reports](validation/M2.md)
 
+The two reports returned by the core Git scan each record one snapshot in `coverage.stages.git`. Plain scans record zero. Eligible historical paths the host cannot represent appear as `unsupported_git_path` skip reasons. Missing Git blobs produce source read errors and contribute no bytes when their size is unknown. Incomplete discovery produces a `source_discovery_failed` error alongside results from readable files. Localized failures also record the affected path in coverage issues with zero known bytes. [Git snapshot evidence](validation/M3.md)
+
 Diagnostics must be useful both to a human and to an agent. One actionable issue should not be repeated by multiple rules. Prefer primary issue plus related evidence over N similar warnings.
 
 ```json

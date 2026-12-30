@@ -259,7 +259,13 @@ impl<'a> Preprocessor<'a> {
                 },
                 |path| Ok(matches!(probe(path)?, Some(ContextPath::Directory))),
             )
-            .map_err(|_| CoverageReason::ReadFailed)?
+            .map_err(|error| {
+                if error.kind() == io::ErrorKind::Unsupported {
+                    CoverageReason::UnsupportedInclude
+                } else {
+                    CoverageReason::ReadFailed
+                }
+            })?
         } else {
             resolve_include(from, literal, roots, &self.files)
         };

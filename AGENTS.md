@@ -12,7 +12,7 @@ slopjeger is a Rust workspace for source-only C++ linting. Start with the [roadm
 
 ## Implementation constraints
 
-- Keep the product build compatible with Rust 1.90 and the locked dependencies. The analyzer runs on source snapshots with no compiler, build files, Git metadata or network access for a plain check.
+- Keep the product build compatible with Rust 1.95.0 and the locked dependencies. The analyzer runs on source snapshots with no compiler, build files, Git metadata or network access for a plain check.
 - Read inputs through the supplied snapshot. Preserve exclusion and budget behavior and keep translation-unit state scoped to the entry and explicit configuration.
 - Preserve half-open byte ranges in original source files. For macro output, retain spelling and invocation as separate evidence. Convert to display coordinates at the reporting boundary.
 - Keep analysis demand-driven. For incomplete source or unsupported resolution, record the uncertainty and keep it out of definite claims. Test that unrelated valid source remains analyzable wherever the stage can isolate the error.

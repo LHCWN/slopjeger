@@ -7,13 +7,23 @@
 `check . --diff <revision>` should report **new findings attributable to changes** and historic convention/test/suppression diagnostics, not every pre-existing warning on newly touched lines. First correct implementation can afford full current + base summary/rule evaluation; speed optimization follows measurements.
 
 - Resolve the explicit revision; compare it to current worktree (tracked staged + unstaged changes, eligible untracked files according to documented behavior). Do not silently calculate another merge base. Separate staged-only mode is backlog; never conflate staged content with worktree.
-- Enumerate old/new relevant files from Git and current scope; use safe argv, NUL-delimited path protocols where supported, and read base blobs without changing checkout/index. Handle additions/deletions/renames, spaces, Unicode, invalid paths and missing base. Do not run repo hooks, build scripts or user code.
+- Enumerate relevant files from the Git repository and current scope. Preserve repository path bytes and read base blobs without changing the checkout or index. Handle additions, deletions, renames, spaces, Unicode, invalid paths and missing revisions. Repository access uses local readers without running hooks, build scripts or user code.
 - Evaluate both under the same selected rule/model/exclusion configuration for ordinary finding comparison, so a changed config is not misreported as a changed source finding. Separately compare recognized lint suppression/policy configuration and historical conventions using explicit base observations. Document handling of changed config and policy.
 - Match findings by versioned fingerprint and semantic anchor; use validated rename mapping and occurrence disambiguation. Line shifts/formatting alone should not make a finding new. If ambiguous, show uncertainty rather than silently suppressing or claiming introduction.
 - New findings can occur on unchanged lines/files when changed evidence creates a violation (a newly resolved clone peer, changed component contract, changed overload set, newly cyclic dependency edge, etc.). Require actual linkage to changed evidence; do not simply intersect reported line with diff hunks or report unrelated old debt.
 - For history-only rules (test weakening, convention drift, new suppression), use actual base/current comparison and report the historical evidence. Historical analyses must not read new files as if they existed at base.
 
 Fallback: if a requested base is inaccessible or comparison incomplete, report the problem and relevant coverage; no silent conversion to a successful "clean diff." Normal scan and local rules remain independent of Git.
+
+### Git snapshot scans
+
+The core library's `scan_git_snapshots` runs full scans of the selected commit and worktree with one supplied set of settings and one root-relative selection. Callers can select a file that exists on either side, including a deleted input. Each side has its own inventory, include context, findings and coverage. Git resolves the requested expression first and then peels the resulting object to the full commit ID.
+
+The snapshot uses `gix` to read the local repository in-process. The base opens historical subtrees when they intersect the selected scope or supply include context. Analyzer exclusions prune the walk before those trees are read. The worktree reads final disk bytes from tracked paths in the index and untracked paths admitted by Git ignore rules, including configured global ignore rules. A tracked path remains eligible when ignored, and a missing worktree file is absent from that inventory. A parent inferred from a Git path permits traversal when it is a directory. Scoped discovery reconciles a unique case-only move of a file, directory or scan root. Gitlinks use the same spelling check when pruning worktree descent. Gitlinks and embedded repositories supply no source files. Both sides apply the configured analyzer exclusions and byte limits.
+
+An eligible historical filename that the host cannot represent is counted as skipped with its original path bytes escaped where needed. Missing blobs remain in the base inventory and cause read errors for the affected source and any entry that needs it. Unreadable historical subtrees, worktree paths and ignore inputs produce discovery errors scoped to the affected paths. An uncertain match in an earlier include root yields a coverage issue on its caller before lookup can reach a later root. A positional scan reports discovery gaps within its selection and reports any additional gaps encountered while resolving its includes. Error convention inference checks discovery gaps against each family's paths. Byte totals count known sizes.
+
+The [M3 validation report](../validation/M3.md) tracks library, command-line and comparison evidence.
 
 ## Fingerprints and baselines
 

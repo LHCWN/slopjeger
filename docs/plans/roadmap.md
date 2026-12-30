@@ -19,5 +19,6 @@ The table gives dependency order. Estimate effort after M0 identifies the cost o
 ## What to do next
 
 1. The maintainer confirmed hosted CI for the [ten-rule local foundation](../validation/M1c.md).
-2. Review the [M2 project checks and validation](../validation/M2.md). Verify the Windows and Rust 1.90 jobs for the project-analysis increment ahead of the Git workflows in [M3](project.md).
-3. Use the [experiments plan](experiments.md) to evaluate additional architecture and AI-slop checks without turning every idea into a release dependency. Run [regressions](../validation/regressions.md) and [comparisons](../validation/comparison.md) at each gate.
+2. Verify the hosted Windows and Rust 1.95.0 jobs for the M2 project checks and M3 Git snapshots. [M2 evidence](../validation/M2.md) · [M3 evidence](../validation/M3.md)
+3. Build finding matching and baselines on the [M3 Git snapshot scans](../validation/M3.md).
+4. Use the [experiments plan](experiments.md) to evaluate additional architecture and AI-slop checks without turning every idea into a release dependency. Run [regressions](../validation/regressions.md) and [comparisons](../validation/comparison.md) at each gate.

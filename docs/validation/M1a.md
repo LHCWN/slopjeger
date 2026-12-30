@@ -41,7 +41,7 @@ The report contains one `bug.branch-clone` finding on `main.cpp` at bytes `30..9
 
 The workspace passed 33 tests on Linux x86-64 with Rust 1.90.0 and 1.95.0, and 32 on Windows x86-64 MSVC with Rust 1.99.1. A Linux source copy installed with the locked dependencies and passed the three standalone golden checks with PATH empty. The Windows CLI and both frontend probes also ran with PATH empty. Formatting, Clippy and schema validation passed on Linux.
 
-The hosted workflow targets both platforms with stable Rust and Rust 1.90.0. Hosted CI evidence is pending. [Workflow](../../.github/workflows/parser.yml)
+The hosted workflow for this increment targeted both platforms with stable Rust and Rust 1.90.0. Hosted CI evidence for the increment remains pending. [Current workflow](../../.github/workflows/parser.yml)
 
 ## Development corpus
 

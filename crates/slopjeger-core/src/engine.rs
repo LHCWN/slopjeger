@@ -7,9 +7,13 @@ use crate::frontend::parse_cpp;
 use crate::frontend::preprocess::Preprocessor;
 use crate::project::{self, policy::Enabled, Fragment};
 use crate::rules::{self, Rule, Syntax};
-use crate::source::{display_path, Coordinates, Snapshot, SourceEntry};
+use crate::source::{
+    display_path, display_path_bytes, Coordinates, GitSnapshots, Inventory, Snapshot, SourceEntry,
+};
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Debug)]
@@ -25,6 +29,46 @@ impl Default for ScanOptions {
             partial_selection: false,
         }
     }
+}
+
+/// Full scans of the two inputs to a Git comparison under one analysis plan.
+pub struct GitScan {
+    pub snapshots: GitSnapshots,
+    pub base: Report,
+    pub worktree: Report,
+}
+
+pub fn scan_git_snapshots(
+    root: &Path,
+    revision: &OsStr,
+    paths: &[PathBuf],
+    settings: &Settings,
+    workers: usize,
+) -> Result<GitScan, Box<Report>> {
+    let mut snapshots = GitSnapshots::open(root, revision)
+        .map_err(|error| Box::new(Report::failed("git_snapshot_failed", error.to_string())))?;
+    snapshots
+        .select(paths)
+        .map_err(|error| Box::new(Report::failed("invalid_selection", error.to_string())))?;
+    let run = |snapshot: &dyn Snapshot| {
+        let mut report = scan(
+            snapshot,
+            settings,
+            ScanOptions {
+                workers,
+                partial_selection: snapshots.worktree().is_partial_selection(),
+            },
+        );
+        report.coverage.stages.git = 1;
+        report
+    };
+    let base = run(snapshots.base());
+    let worktree = run(snapshots.worktree());
+    Ok(GitScan {
+        snapshots,
+        base,
+        worktree,
+    })
 }
 
 pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) -> Report {
@@ -73,12 +117,69 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
     let project = Enabled::new(settings);
     report.coverage.excluded_files_or_directories = inventory.excluded.len();
     report.coverage.excluded = std::mem::take(&mut inventory.excluded);
-    report.coverage.eligible_files = inventory.files.len();
-    report.coverage.eligible_bytes = inventory.files.iter().map(|entry| entry.size).sum();
-    report.coverage.empty_scope = inventory.files.is_empty();
+    report
+        .errors
+        .extend(inventory.discovery_errors.iter().map(|error| ReportError {
+            code: "source_discovery_failed",
+            message: error.message.clone(),
+            location: None,
+        }));
+    report
+        .coverage
+        .issues
+        .extend(inventory.discovery_errors.iter().filter_map(|error| {
+            let path = error.path.as_deref()?;
+            Some(CoverageIssue {
+                path: if path.is_empty() {
+                    ".".into()
+                } else {
+                    display_path_bytes(path)
+                },
+                reason: "source_discovery_failed",
+                bytes: 0,
+                location: None,
+            })
+        }));
+    let reason = "unsupported_git_path";
+    for source in &inventory.unrepresentable {
+        let path = display_path_bytes(&source.path);
+        if source.size.is_none() {
+            report.errors.push(ReportError {
+                code: "source_read_failed",
+                message: format!("missing Git blob for {path}"),
+                location: None,
+            });
+        }
+        report.coverage.issues.push(CoverageIssue {
+            path,
+            reason,
+            bytes: source.size.unwrap_or_default(),
+            location: None,
+        });
+    }
+    report.coverage.skipped_files = inventory.unrepresentable.len();
+    report.coverage.skipped_bytes = inventory
+        .unrepresentable
+        .iter()
+        .filter_map(|source| source.size)
+        .sum();
+    if report.coverage.skipped_files > 0 {
+        report
+            .summary
+            .skip_reasons
+            .insert(reason, report.coverage.skipped_files);
+    }
+    report.coverage.eligible_files = inventory.files.len() + report.coverage.skipped_files;
+    report.coverage.eligible_bytes =
+        inventory.files.iter().map(|entry| entry.size).sum::<u64>() + report.coverage.skipped_bytes;
+    report.coverage.empty_scope = report.coverage.eligible_files == 0;
     let preprocessor = (local || project.any()).then(|| {
         let preprocessor = Preprocessor::new(snapshot, &inventory);
-        if options.partial_selection {
+        if options.partial_selection
+            || snapshot.requires_context_probes()
+            || inventory.requires_context_probes
+            || !inventory.discovery_errors.is_empty()
+        {
             preprocessor.with_context_paths(&settings.exclusions, &settings.active.extensions)
         } else {
             preprocessor
@@ -120,7 +221,7 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
     if project.any() {
         analyze_project(
             &mut records,
-            &inventory.files,
+            &inventory,
             &mut report,
             settings,
             project,
@@ -187,7 +288,7 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
 
 fn analyze_project(
     records: &mut [FileReport],
-    files: &[SourceEntry],
+    inventory: &Inventory,
     report: &mut Report,
     settings: &Settings,
     enabled: Enabled,
@@ -200,7 +301,8 @@ fn analyze_project(
         .collect::<std::collections::BTreeMap<_, _>>();
     let mut family_complete = Vec::new();
     if enabled.conventions {
-        let unavailable: Vec<_> = files
+        let unavailable: Vec<_> = inventory
+            .files
             .iter()
             .filter(|file| {
                 let record = &records[indices[&display_path(&file.path)]];
@@ -213,10 +315,27 @@ fn analyze_project(
             .collect();
         family_complete.extend(settings.families.iter().map(|family| {
             !partial_selection
+                && !inventory.discovery_errors.iter().any(|error| {
+                    error.path.as_deref().is_none_or(|path| {
+                        let in_family = if error.subtree {
+                            family.paths.could_include_subtree(path)
+                        } else {
+                            family.paths.includes_raw(path)
+                        };
+                        in_family
+                            && !family.adapters.includes_raw(path)
+                            && !settings.gtest_paths.includes_raw(path)
+                    })
+                })
                 && !unavailable.iter().any(|file| {
                     family.paths.includes(&file.path)
                         && !family.adapters.includes(&file.path)
                         && !settings.gtest_paths.includes(&file.path)
+                })
+                && !inventory.unrepresentable.iter().any(|file| {
+                    family.paths.includes_raw(&file.path)
+                        && !family.adapters.includes_raw(&file.path)
+                        && !settings.gtest_paths.includes_raw(&file.path)
                 })
         }));
     }
@@ -244,6 +363,8 @@ fn analyze_project(
         }
     }
     let complete = !partial_selection
+        && inventory.discovery_errors.is_empty()
+        && inventory.unrepresentable.is_empty()
         && records
             .iter()
             .all(|record| !record.skipped && record.reasons.is_empty() && record.issues.is_empty());

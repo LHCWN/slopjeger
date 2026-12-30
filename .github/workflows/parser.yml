@@ -1,5 +1,9 @@
 name: Source-only checks
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 
@@ -9,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        rust: [stable, '1.90.0']
+        rust: [stable, '1.95.0']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

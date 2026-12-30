@@ -17,6 +17,8 @@
 
 ## M3 — changed-code and CI workflows
 
+[Implementation and validation evidence](../validation/M3.md)
+
 | Package | Work and artifacts | Pass condition |
 | --- | --- | --- |
 | 3.1 Git snapshots | Build temporary repositories with staged, unstaged, untracked, ignored, moved and deleted inputs. Resolve the requested revision exactly. | Compare each side with an independently materialized fixture scan under identical settings. No index or source mutation. Missing revision fails with exit 2. A deleted header cannot leak across snapshots. |
@@ -32,7 +34,7 @@
 | --- | --- | --- |
 | 4.1 Quality | Freeze rule versions and defaults, evaluate the 18 planned checks on held-out inputs and document decisions per rule. | Each check has a disposition, evidence count, coverage, limitations and owner. Promote only under [precision and performance](../validation/benchmarks.md). Sparse rules may ship advisory. Disable persistently misleading checks and record the scope change. |
 | 4.2 Performance | Run [precision and performance](../validation/benchmarks.md) on the frozen release candidate. Record a cold two-snapshot baseline. | Publish all measurements and any missed targets. Require a documented disposition for each miss. A cache, if added, must match uncached findings and coverage on the entire invalidation suite. |
-| 4.3 Packaging | Produce locked Linux and Windows builds, checksums, notices, example configuration, CLI reference, schemas, rule pages, agent instructions and rollback notes. | On clean hosts run the M1a demo and semantic fixture offline, then M3 with Git installed. Verify archives, version output and dependency audit. All mandatory [test strategy and acceptance](../validation/testing.md) jobs pass on both platforms. |
+| 4.3 Packaging | Produce locked Linux and Windows builds, checksums, notices, example configuration, CLI reference, schemas, rule pages, agent instructions and rollback notes. | On clean hosts run the M1a demo, semantic fixture and a prepared M3 repository offline. Verify archives, version output and dependency audit. All mandatory [test strategy and acceptance](../validation/testing.md) jobs pass on both platforms. |
 | 4.4 Pilot | Prepare advisory rollout with an identified maintainer, pinned configuration and review log. | Demonstrate installation, review, suppression audit, baseline regeneration and rollback. Publish the pilot protocol in [agent workflow and pilot](../validation/pilot.md). Treat enforcement as a separate decision after pilot review. |
 
 **Release decision.** Block shipment on incorrect source attribution, cross-snapshot contamination, silent incomplete comparison, unsafe default promotion, nondeterminism or a failed mandatory integration test. Record version, platform, corpus manifest, results and outstanding advisory limitations together. A reduced preview must identify which milestones remain open.

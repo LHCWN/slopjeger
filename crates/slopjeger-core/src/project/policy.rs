@@ -172,7 +172,7 @@ impl Errors {
                 })
                 .collect::<Result<_, _>>()?;
             families.push(FamilyPaths {
-                paths: Exclusions::new(&family.paths)?,
+                paths: Exclusions::for_family(&family.paths)?,
                 adapters: Exclusions::new(&family.adapters)?,
                 operations,
             });

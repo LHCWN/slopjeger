@@ -4,7 +4,7 @@ A source-only C++ linter in development for reviewing architecture changes, weak
 
 The default scan runs five advisory syntax checks without Git, a runtime compiler or a compilation database. Five opt-in local checks use bounded preprocessing and overload lookup to review error conversions, failure paths, ignored results and marked stubs. Three opt-in project checks review component dependencies, duplicate function bodies and error conventions.
 
-Build or install the preview with Rust 1.90 or newer and a C/C++ build toolchain.
+Build or install the preview with Rust 1.95.0 or newer and a C/C++ build toolchain.
 
 ```sh
 cargo install --path crates/slopjeger-cli --locked

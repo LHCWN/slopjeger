@@ -271,7 +271,7 @@
             "properties": {
               "path": {"type": "string"},
               "reason": {"enum": [
-                "file_byte_limit", "invalid_utf8", "read_failed", "parser_unavailable", "parse_error", "conditional_source",
+                "file_byte_limit", "invalid_utf8", "read_failed", "parser_unavailable", "parse_error", "conditional_source", "unsupported_git_path", "source_discovery_failed",
                 "missing_preprocess_entry", "missing_include", "unsupported_include", "include_read_failed", "invalid_include_utf8",
                 "unsupported_preprocess_source", "unsupported_directive", "invalid_conditional", "unsupported_condition", "unsupported_macro",
                 "preprocess_file_byte_limit", "preprocess_input_byte_limit", "preprocess_output_byte_limit", "include_depth_limit",
@@ -292,7 +292,7 @@
             "raw_parse": {"$ref": "#/$defs/count"},
             "preprocessing": {"$ref": "#/$defs/count"},
             "project_index": {"$ref": "#/$defs/count"},
-            "git": {"const": 0}
+            "git": {"$ref": "#/$defs/count"}
           }
         }
       }
