@@ -20,7 +20,7 @@ crates/
       dependencies/             # typed dependency graph + queries
       models/                   # simple API/function model registry
       policy/                   # scoped conventions and explicit policy
-      rules/{bug,slop,errors,tests,design,architecture}/
+      rules/{bug,errors,simplify,tests,design,architecture,review,security}/
       engine.rs
       diagnostic.rs
       config.rs

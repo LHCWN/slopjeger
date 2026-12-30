@@ -13,12 +13,16 @@ Build in small reviewable increments. Each row in the detailed milestone tables 
 | M2 | M1b for indexing, M1c for exit | Project analysis with source witnesses |
 | M3 | M1a for snapshot work, M2 for exit | Git review, debt baseline and CI export |
 | M4 | M1a for corpus collection, M3 for exit | Reproducible pilot release |
+| M5 | M3 comparison and policy audit, M4 reference release | Projects can author, share, pin, configure and selectively disable reusable rules offline |
+| M6 | M5 rule provenance, pinned policy and advisory rollout | An opt-in C++ security profile with source-backed findings, measured coverage and per-rule enforcement decisions |
 
-The table gives dependency order. Estimate effort after M0 identifies the cost of adapting copied code. Start corpus selection and CI early. Defer persistent caching, automatic fixes, a daemon and additional P1 checks until evidence justifies them.
+The implemented `default` profile selects five advisory syntax checks. Rule namespaces classify findings by purpose. The 18 planned M4 checks remain the reference for the pilot. Collect recurring mistakes and security cases during M4, then use them to test M5 matchers and rule authoring. Prototype security checks against the available C++ facts during M5. Deliver the security profile after M5 supplies pinned packs, scoped config and policy audit. Defer persistent caching, automatic fixes, a daemon and additional P1 checks until evidence justifies them.
 
 ## What to do next
 
 1. The maintainer confirmed hosted CI for the [ten-rule local foundation](../validation/M1c.md).
 2. Verify the hosted Windows and Rust 1.95.0 jobs for the M2 project checks and M3 Git snapshots. [M2 evidence](../validation/M2.md) · [M3 evidence](../validation/M3.md)
 3. Build finding matching and baselines on the [M3 Git snapshot scans](../validation/M3.md).
-4. Use the [experiments plan](experiments.md) to evaluate additional architecture and AI-slop checks without turning every idea into a release dependency. Run [regressions](../validation/regressions.md) and [comparisons](../validation/comparison.md) at each gate.
+4. Use the [experiments plan](experiments.md) to evaluate additional architecture and code review checks without turning every idea into a release dependency. Run [regressions](../validation/regressions.md) and [comparisons](../validation/comparison.md) at each gate.
+5. During the M4 pilot, collect recurrence examples with an owner and expected evidence. In M5, prove reuse with two independent rules over one matcher. Deliver typed TOML authoring, pack validation and pinning, named profiles, scoped overrides and rule or pack disablement. Evaluate a bounded DSL and Python pack authoring on reviewed cases. [M5 Shared rules](shared-rules-and-security.md#m5--shared-rules)
+6. Pilot an opt-in security profile with a decision for each rule. Start with fixed-array bounds and discarded required validation results. Include sensitive data sent to logs when the necessary source, destination and redaction evidence is supported. [M6 Security checks](shared-rules-and-security.md#m6--security-checks)

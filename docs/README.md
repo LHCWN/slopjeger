@@ -1,8 +1,8 @@
 # slopjeger documentation
 
-[Repository](../README.md) · [Current evidence](validation/M2.md) · [Roadmap](plans/roadmap.md)
+[Repository](../README.md) · [Project analysis evidence](validation/M2.md) · [Git snapshot evidence](validation/M3.md) · [Roadmap](plans/roadmap.md)
 
-Start with the [product scope](product.md). The [foundation plan](plans/foundation.md) and [project plan](plans/project.md) define the 18 pilot checks. The larger catalogs contain proposals. Only the evidence reports describe delivered functionality.
+Start with the [product scope](product.md). The [workflow guide](workflows.md#available-checks) covers the current CLI, including the built-in profiles and rule selection. The [foundation plan](plans/foundation.md) and [project plan](plans/project.md) define the 18 pilot checks.
 
 ## Using the linter
 
@@ -22,18 +22,25 @@ Start with the [product scope](product.md). The [foundation plan](plans/foundati
 ## Choosing checks
 
 - [Syntax preview rules](rules/syntax-preview.md)
-- [C++ and structural catalog](rules/catalog.md) and [graph checks](rules/graph-checks.md)
+- [Rule categories and catalog](rules/catalog.md) and [graph checks](rules/graph-checks.md)
 - [Error channels](rules/contracts.md) and [worked diagnostics](rules/error-checks.md)
 - [Placeholder success](rules/placeholder-success.md)
 - [Clone matching and false completeness](rules/clones.md)
-- [Architecture proposals](rules/architecture.md) and [AI-slop proposals](rules/ai-slop.md)
+- [Architecture proposals](rules/architecture.md) and [Code review proposals](rules/review-checks.md)
 - [Experiments and prioritization](plans/experiments.md) and [longer-term research](plans/research.md)
+
+## Planned rule workflows
+
+- [M5 Shared rule packs](plans/shared-rules-and-security.md#m5--shared-rules) and [local rule authoring example](plans/rule-extension.md#add-a-local-rule-and-share-it)
+- [Reusable matchers](plans/rule-extension.md#reusable-matcher-design) and [layered configuration](plans/rule-extension.md#configuration-and-rule-selection)
+- [M6 Security profile and acceptance criteria](plans/shared-rules-and-security.md#m6--security-checks)
 
 ## Verifying results
 
 - [M1b preprocessing, lookup, models and lossy conversion](validation/M1b.md)
 - [M1c local foundation and validation](validation/M1c.md)
 - [M2 project analysis and validation](validation/M2.md)
+- [M3 Git snapshots and remaining comparison work](validation/M3.md)
 - [Test requirements](validation/testing.md) and [future regression matrix](validation/regressions.md)
 - [M0 calibration](validation/calibration.md) and [DeepSeek review setup](review.md)
 - [Competitor comparison](validation/comparison.md)

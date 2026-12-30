@@ -19,3 +19,5 @@ Pilot measurements:
 - developer feedback on diagnostic clarity and actionable evidence.
 
 Success means useful findings arrive early enough to be addressed and improve quality without materially disrupting development. Do not promise quantified savings before a pilot.
+
+Record recurring mistakes with a minimized authorized example, the intended correction and a legitimate exception. Link duplicate observations to one candidate. The [follow-on plan](../plans/shared-rules-and-security.md) tracks how these candidates become shared checks and how security findings receive separate review.

@@ -1,4 +1,4 @@
-# AI-slop proposals for code review
+# Code review proposals
 
 [Documentation](../README.md) · [Existing checks](catalog.md) · [Experiments](../plans/experiments.md)
 
@@ -8,12 +8,12 @@ Detect observable shortcuts in any patch. Authorship, comment style, verbosity a
 
 | Candidate | Evidence to show | Control and uncertainty |
 | --- | --- | --- |
-| `slop.discarded-transform` | A modeled pure transformation returns the updated value. The patch discards it and returns the original binding unchanged. | In-place mutator, effectful overload, unknown alias or intentional validation call. |
-| `slop.option-dropped` | A wrapper used to pass a caller option to a selected overload. It now passes a constant default despite retaining the input. | Explicit compatibility shim, validated clamping, changed overload or unavailable history. |
-| `slop.result-overwritten` | A modeled failure status is unconditionally overwritten with success before any read, then returned. | Checked status, recovery, best-effort policy or indirect access. |
-| `slop.empty-retry` | A retry loop tests a failed result repeatedly while its producing call is outside the loop and no supported path refreshes it. | Atomic polling, asynchronous state, callback or unknown mutation. |
-| `slop.echo-verification` | A comparison uses two bindings that both copy the same stable value after an expected-value calculation was removed. | Independent recomputation, overloaded comparison, floating-point or unknown writes. |
-| `slop.bypassed-operation` | A named required operation disappears from all supported success paths of a matched function that still reports success. | Replacement delegated implementation, feature switch, partial path coverage or intentional retirement. |
+| `bug.discarded-transform` | A modeled pure transformation returns the updated value. The patch discards it and returns the original binding unchanged. | In-place mutator, effectful overload, unknown alias or intentional validation call. |
+| `bug.option-dropped` | A wrapper used to pass a caller option to a selected overload. It now passes a constant default despite retaining the input. | Explicit compatibility shim, validated clamping, changed overload or unavailable history. |
+| `errors.result-overwritten` | A modeled failure status is unconditionally overwritten with success before any read, then returned. | Checked status, recovery, best-effort policy or indirect access. |
+| `errors.empty-retry` | A retry loop tests a failed result repeatedly while its producing call is outside the loop and no supported path refreshes it. | Atomic polling, asynchronous state, callback or unknown mutation. |
+| `bug.echo-verification` | A comparison uses two bindings that both copy the same stable value after an expected-value calculation was removed. | Independent recomputation, overloaded comparison, floating-point or unknown writes. |
+| `errors.bypassed-operation` | A named required operation disappears from all supported success paths of a matched function that still reports success. | Replacement delegated implementation, feature switch, partial path coverage or intentional retirement. |
 
 ## Tests and review integrity
 

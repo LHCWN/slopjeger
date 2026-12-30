@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 pub(crate) const ARCHITECTURE: &str = "architecture.forbidden-dependency";
-pub(crate) const CLONES: &str = "slop.duplicate-body";
+pub(crate) const CLONES: &str = "design.duplicate-body";
 pub(crate) const CONVENTIONS: &str = "errors.inconsistent-strategy";
 
 pub(crate) fn is_project_rule(id: &str) -> bool {

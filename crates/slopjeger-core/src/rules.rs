@@ -172,7 +172,7 @@ static RULES: &[Rule] = &[
         local: Some(result_use::ignored_result),
     },
     Rule {
-        id: "slop.placeholder-success",
+        id: "errors.placeholder-success",
         version: 1,
         title: "Marked stub returns success",
         description: "This explicitly marked stub returns an unconditional success value.",

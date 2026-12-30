@@ -1,8 +1,10 @@
 # Selecting the next rules
 
-[Documentation](../README.md) · [Architecture candidates](../rules/architecture.md) · [AI-slop candidates](../rules/ai-slop.md)
+[Documentation](../README.md) · [Architecture candidates](../rules/architecture.md) · [Code review candidates](../rules/review-checks.md)
 
 The 24 candidates are experiments. Keep the 18 pilot checks as the reference build. Prioritize problems with a reproducible witness, a clear owner and a plausible repair. Avoid raw complexity scores and warnings based only on missing references.
+
+Use the same fixture and field review criteria for reusable checks proposed by developers or agents. Shared rule delivery and the security profile have their own acceptance tables. [M5 and M6 plan](shared-rules-and-security.md)
 
 | Experiment | Earliest dependency | Deliverable and decision |
 | --- | --- | --- |

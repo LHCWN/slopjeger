@@ -25,7 +25,7 @@ Run `sh tests/comparison/run.sh` from the repository root. The [script](../../te
 | --- | --- | --- | --- |
 | Identical branches / distinct returns | `bugprone-branch-clone` / silent | Both silent | `bug.branch-clone` / silent |
 | Chained comparison / explicit conjunction | `bugprone-chained-comparison` / silent | Both silent | `bug.chained-comparison` advisory / silent |
-| TODO and unconditional true / plain constant | Both silent | Both silent | `slop.placeholder-success` review of marked body / silent |
+| TODO and unconditional true / plain constant | Both silent | Both silent | `errors.placeholder-success` review of marked body / silent |
 
 clang-tidy ran only the two named checks. Cppcheck ran warning, style and performance groups. Silence here establishes no general limitation. slopjeger has no executable rule results yet. The smoke sample cannot establish precision, speed or superiority.
 

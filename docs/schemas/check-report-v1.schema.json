@@ -27,7 +27,7 @@
       "additionalProperties": false,
       "required": ["profile", "fail_on", "strict_coverage", "max_file_bytes", "extensions", "cpp_standard", "exclude", "gtest_paths", "rules"],
       "properties": {
-        "profile": {"enum": ["minimal", "slop", "strict"]},
+        "profile": {"enum": ["minimal", "default", "strict"]},
         "fail_on": {"$ref": "#/$defs/severity"},
         "strict_coverage": {"type": "boolean"},
         "max_file_bytes": {"type": "integer", "minimum": 1, "maximum": 4294967294},

@@ -37,6 +37,8 @@ The report contains one `bug.branch-clone` finding on `main.cpp` at bytes `30..9
 
 [Clean JSON](../../crates/slopjeger-cli/tests/fixtures/golden/clean.json) · [Advisory JSON](../../crates/slopjeger-cli/tests/fixtures/golden/advisory.json) · [Suppressed JSON](../../crates/slopjeger-cli/tests/fixtures/golden/suppressed.json) · [Failure JSON](../../crates/slopjeger-cli/tests/fixtures/golden/failure.json) · [Synthetic blocking JSON](../../crates/slopjeger-cli/tests/fixtures/golden/blocking.json)
 
+The current CLI tests verify that implicit selection, `profile = "default"` and `--profile default` produce identical reports. They also verify that `rules` lists IDs in namespace order and each listed ID resolves through `explain`. [CLI integration tests](../../crates/slopjeger-cli/tests/cli.rs) · [Current profile and rule names](../configuration.md)
+
 ## Validation status
 
 The workspace passed 33 tests on Linux x86-64 with Rust 1.90.0 and 1.95.0, and 32 on Windows x86-64 MSVC with Rust 1.99.1. A Linux source copy installed with the locked dependencies and passed the three standalone golden checks with PATH empty. The Windows CLI and both frontend probes also ran with PATH empty. Formatting, Clippy and schema validation passed on Linux.

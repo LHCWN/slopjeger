@@ -2,9 +2,9 @@
   "schema_version": 1,
   "tool_version": "0.1.0",
   "mode": "check",
-  "config_digest": "d21e66d750a9e0143625c325e10b21cbede73e869d0e44e4582c6e602abbacfc",
+  "config_digest": "d316d5dbe0638af9c98737f3ae142ea5433dd0063b509f3c588ed86450fe1d84",
   "active_config": {
-    "profile": "slop",
+    "profile": "default",
     "fail_on": "warning",
     "strict_coverage": true,
     "max_file_bytes": 4000000,
@@ -49,10 +49,10 @@
       "errors.mixed-domain-channels": {
         "blocking": false
       },
-      "simplify.redundant-return": {
+      "errors.placeholder-success": {
         "blocking": false
       },
-      "slop.placeholder-success": {
+      "simplify.redundant-return": {
         "blocking": false
       },
       "tests.trivial-assertion": {
@@ -667,7 +667,7 @@
       "fingerprint": "1f2f29e064bd8fb789eb0437bfc05f871c370d5511cbf586120d9bceb0666dda"
     },
     {
-      "rule_id": "slop.placeholder-success",
+      "rule_id": "errors.placeholder-success",
       "rule_version": 1,
       "severity": "warning",
       "confidence": "high",
@@ -710,7 +710,7 @@
       ],
       "suggestion": "Implement the marked operation or make its unavailable state visible to callers.",
       "legitimate_if": "This body is a deliberate test double, example, or no-op.",
-      "fingerprint": "5b634d0b1b87e861528c42e974d3d0d072918fff4629ace7f3ae8e05af5b0c28"
+      "fingerprint": "08118be9d68dad353116f9d12b769e3c585b6ceafb9a6de598636260ceabae7f"
     }
   ],
   "suppressions": [],

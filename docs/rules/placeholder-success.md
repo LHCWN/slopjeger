@@ -1,4 +1,4 @@
-# `slop.placeholder-success`
+# `errors.placeholder-success`
 
 [Documentation](../README.md) · [M1c validation](../validation/M1c.md)
 
@@ -15,4 +15,4 @@ The rule recognizes a leading `stub` or `not implemented` marker, a standalone `
 
 Recognized success is literal `true` for a Boolean function with no status model, `{}` for a resolved `std::expected`, or the exact configured success literal for an integer or Boolean status. A marker paired with a failure return stays quiet. An integer status without a model yields uncertainty. A comment anywhere in the body identifying a mock, fake, test double, example or no-op exempts the function. Files matched by `scan.gtest_paths` are also exempt.
 
-Use `--only slop.placeholder-success` to select the rule. [Project configuration](../configuration.md)
+Use `--only errors.placeholder-success` to select the rule. [Project configuration](../configuration.md)

@@ -25,6 +25,8 @@ An eligible historical filename that the host cannot represent is counted as ski
 
 The [M3 validation report](../validation/M3.md) tracks library, command-line and comparison evidence.
 
+M5 adds protected CI with a trusted effective analysis plan and separate auditing of candidate policy, including inline waivers. [Protected policy design](../plans/rule-extension.md#protected-policy-and-report-compatibility)
+
 ## Fingerprints and baselines
 
 Canonical hash of rule ID/version plus normalized relevant evidence, stable function/statement anchor and occurrence disambiguation. Exclude raw line number; ensure distinct nearby findings cannot suppress each other. Fingerprints are best-effort stable, not immutable across every rewrite or change in rule version. Use explicit versioning and test normalized insertion, line shifts, rename and changed evidence.

@@ -52,7 +52,7 @@ struct Check {
     /// Replace the selected rule set with these comma-separated IDs.
     #[arg(long, value_delimiter = ',')]
     only: Vec<String>,
-    /// Select minimal, slop or strict.
+    /// Select minimal, default or strict.
     #[arg(long)]
     profile: Option<Profile>,
     /// Set the severity threshold for gate-eligible findings.
@@ -137,7 +137,9 @@ fn run() -> io::Result<u8> {
         }
         Command::Rules => {
             let mut stdout = io::stdout().lock();
-            for rule in rules::catalog() {
+            let mut catalog: Vec<_> = rules::catalog().iter().collect();
+            catalog.sort_unstable_by_key(|rule| rule.id);
+            for rule in catalog {
                 writeln!(stdout, "{}\t{} (advisory)", rule.id, rule.title)?;
             }
             Ok(0)

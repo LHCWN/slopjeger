@@ -2,9 +2,9 @@
   "schema_version": 1,
   "tool_version": "0.1.0",
   "mode": "check",
-  "config_digest": "230940c7de108b495b0cb0b5bad86abd141157359227df2352dc897308399bca",
+  "config_digest": "06a5f4fe78329c554eeecca0e87e650f611de4f4b58d168abd14af89f9a3ded5",
   "active_config": {
-    "profile": "slop",
+    "profile": "default",
     "fail_on": "warning",
     "strict_coverage": false,
     "max_file_bytes": 4000000,

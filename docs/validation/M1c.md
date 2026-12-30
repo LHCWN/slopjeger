@@ -5,7 +5,7 @@
 | Package | Delivered evidence |
 | --- | --- |
 | 1c.1 Failure paths | `errors.failure-as-success` reports one return for a recognized failure guard or catch. The matrix distinguishes exact expected and status success, configured logging, possible recovery and nested functions. `errors.mixed-domain-channels` pairs an escaping configured domain exception with an explicit error return. Local catches, infrastructure exceptions, named boundaries and unreachable constant branches have controls. |
-| 1c.2 Results and stubs | `errors.ignored-result` checks a selected call or adjacent overwrite and cites its model or visible `[[nodiscard]]` declaration. `slop.placeholder-success` pairs a standalone stub marker with unconditional success. The controls include void casts, actual uses, unmodeled integers, mocks and markers with a failure return. |
+| 1c.2 Results and stubs | `errors.ignored-result` checks a selected call or adjacent overwrite and cites its model or visible `[[nodiscard]]` declaration. `errors.placeholder-success` pairs a standalone stub marker with unconditional success. The controls include void casts, actual uses, unmodeled integers, mocks and markers with a failure return. |
 | 1c.3 Stabilization | The rule matrices exercise 184 cases across five syntax rules and five opt-in local rules. The shared standalone fixture reports all ten with complete coverage and byte-identical one- and four-worker JSON. Tests cover budget limits, suppressions, exact byte ranges and zero preprocessing when the local rules are excluded. |
 
 ## Reproduce
@@ -30,7 +30,7 @@ golden="$PWD/crates/slopjeger-cli/tests/fixtures/golden/local-rules.json"
 demo="$(mktemp -d)"
 cp "$fixture/api.hpp" "$fixture/main.cpp" "$fixture/gtest.cpp" "$demo/"
 cp "$fixture/policy.toml" "$demo/.slopjeger.toml"
-rule_ids="bug.branch-clone,bug.empty-catch,bug.chained-comparison,simplify.redundant-return,tests.trivial-assertion,errors.lossy-conversion,errors.failure-as-success,errors.mixed-domain-channels,errors.ignored-result,slop.placeholder-success"
+rule_ids="bug.branch-clone,bug.empty-catch,bug.chained-comparison,simplify.redundant-return,tests.trivial-assertion,errors.lossy-conversion,errors.failure-as-success,errors.mixed-domain-channels,errors.ignored-result,errors.placeholder-success"
 (cd "$demo" && env -i PATH= "$binary" check . --only "$rule_ids" --strict-coverage --format json) > "$demo/report.json"
 cmp "$demo/report.json" "$golden"
 ```

@@ -14,7 +14,7 @@ max_file_bytes = 4_000_000
 gtest_paths = ["tests/**"]
 
 [lint]
-profile = "slop"
+profile = "default"
 fail_on = "warning"
 
 [rules."bug.branch-clone"]
@@ -24,7 +24,9 @@ blocking = false
 
 Exclusions and GoogleTest paths are case-sensitive root-relative globs using forward slashes. Match names as they appear on disk, including literal percent signs. `*` and `?` match within one path component. A whole-component `**` matches across directory levels. A match on a directory applies to its descendants. `.slopjegerignore` adds one exclusion glob per line and accepts blank lines and lines starting with `#`. The scanner skips `.git` and symbolic links encountered during discovery. Inventory counts a pruned directory once.
 
-The `minimal` profile selects branch clones, empty catches and chained comparisons. `slop` and `strict` select all five syntax rules. Per-rule `enabled` settings override profile selection. `--only` replaces the enabled set. The registered rules are advisory, including when a rule has `blocking = true`. `--strict-coverage` returns 2 for eligible files with partial analysis or skipped input.
+The `minimal` profile selects branch clones, empty catches and chained comparisons. `default` is selected when no profile is specified. `default` and `strict` currently select all five syntax rules. Per-rule `enabled` settings override profile selection. `--only` replaces the enabled set. The registered rules are advisory, including when a rule has `blocking = true`. `--strict-coverage` returns 2 for eligible files with partial analysis or skipped input.
+
+Use `profile = "default"` or `--profile default` when updating an explicit default-profile setting. Use the current IDs `errors.placeholder-success` and `design.duplicate-body` in rule settings, `--only`, inline suppressions and report filters. Findings from these two checks receive new fingerprints because their IDs are part of the fingerprint.
 
 A suppression is a standalone, single-line C++ comment with one registered rule ID and a nonblank reason. It matches a finding whose primary span starts on the immediately following physical line.
 
@@ -36,7 +38,7 @@ The report records matched, stale, disabled and unverified suppressions. An unma
 
 ## Opt-in local checks
 
-Select a local rule with `--only` or enable it in project policy alongside the selected syntax profile. The local rules are `errors.lossy-conversion`, `errors.failure-as-success`, `errors.mixed-domain-channels`, `errors.ignored-result` and `slop.placeholder-success`.
+Select a local rule with `--only` or enable it in project policy alongside the selected syntax profile. The local rules are `errors.lossy-conversion`, `errors.failure-as-success`, `errors.mixed-domain-channels`, `errors.ignored-result` and `errors.placeholder-success`.
 
 ```toml
 [frontend]
@@ -120,3 +122,9 @@ Inline suppression should require a specific rule and reason, for example:
 ```
 
 Test the suppression contract in [diagnostics and enforcement](diagnostics.md). Do not claim a finding was fixed when it was suppressed. Agent output must expose suppression or policy changes relevant to a diff.
+
+## Planned team configuration
+
+The current config can enable or disable compiled rules globally. M5 adds local pack pins, named profiles that extend a built-in profile, explicit configuration fragments, typed rule parameters and path-specific overrides. The proposed config inspection command will show why a rule is enabled or disabled for a file and which config supplied each setting. [M5 configuration design](plans/rule-extension.md#configuration-and-rule-selection)
+
+For the proposed file layout and commands to author and validate a user-defined rule, see the [local rule example](plans/rule-extension.md#add-a-local-rule-and-share-it).

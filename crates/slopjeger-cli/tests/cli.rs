@@ -266,6 +266,27 @@ fn empty_projects_and_positional_scopes() {
 }
 
 #[test]
+fn default_profile_matches_implicit_selection() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(
+        dir.join("main.cpp"),
+        "void f(bool b){if(b) g(); else g(); return;}",
+    )
+    .unwrap();
+    let implicit = json(dir, &["check", "--format=json"], 0);
+    assert_eq!(implicit["active_config"]["profile"], "default");
+    assert_eq!(implicit["summary"]["findings"], 2);
+    assert_eq!(implicit["coverage"]["stages"]["preprocessing"], 0);
+    fs::write(dir.join(".slopjeger.toml"), "[lint]\nprofile = 'default'\n").unwrap();
+    assert_eq!(json(dir, &["check", "--format=json"], 0), implicit);
+
+    fs::write(dir.join(".slopjeger.toml"), "[lint]\nprofile = 'minimal'\n").unwrap();
+    let explicit = json(dir, &["check", "--profile=default", "--format=json"], 0);
+    assert_eq!(explicit, implicit);
+}
+
+#[test]
 fn flag_and_policy_validation() {
     let root = TempDir::new().unwrap();
     let dir = root.path();
@@ -386,8 +407,14 @@ fn rules_and_explain_use_the_same_catalog() {
     assert!(cmd.status.success());
     let list = String::from_utf8(cmd.stdout).unwrap();
     assert_eq!(list.lines().count(), 13);
-    for line in list.lines() {
-        let (id, _) = line.split_once('\t').unwrap();
+    let ids: Vec<_> = list
+        .lines()
+        .map(|line| line.split_once('\t').unwrap().0)
+        .collect();
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(ids.contains(&"design.duplicate-body"));
+    assert!(ids.contains(&"errors.placeholder-success"));
+    for id in ids {
         let detail = cli(root.path(), &["explain", id]);
         assert!(detail.status.success());
         assert!(String::from_utf8(detail.stdout).unwrap().starts_with(id));
@@ -1012,7 +1039,7 @@ fn lossy_conversion_reuses_local_scope_for_repeated_candidates() {
 const M1C_RULES: &str = concat!(
     "bug.branch-clone,bug.empty-catch,bug.chained-comparison,simplify.redundant-return,",
     "tests.trivial-assertion,errors.lossy-conversion,errors.failure-as-success,",
-    "errors.mixed-domain-channels,errors.ignored-result,slop.placeholder-success"
+    "errors.mixed-domain-channels,errors.ignored-result,errors.placeholder-success"
 );
 
 #[test]
@@ -1263,7 +1290,7 @@ paths = ["b.hpp"]
 #[test]
 fn project_clones_group_three_definitions_and_preserve_calls_literals_and_bindings() {
     let root = project_fixture("project-clones");
-    let args = ["check", "--only=slop.duplicate-body", "--format=json"];
+    let args = ["check", "--only=design.duplicate-body", "--format=json"];
     let output = cli(&root, &args);
     assert!(output.status.success());
     assert_eq!(
@@ -1588,7 +1615,7 @@ int nested_body(int value) {
 "#;
     let args = [
         "check",
-        "--only=slop.duplicate-body",
+        "--only=design.duplicate-body",
         "--strict-coverage",
         "--format=json",
     ];
@@ -1660,7 +1687,7 @@ fn project_review_clone_preprocessing_skips_test_entries_but_respects_production
     fs::write(dir.join("main.cpp"), "int f() { return 0; }\n").unwrap();
     let args = [
         "check",
-        "--only=slop.duplicate-body",
+        "--only=design.duplicate-body",
         "--strict-coverage",
         "--format=json",
     ];
@@ -1673,7 +1700,7 @@ fn project_review_clone_preprocessing_skips_test_entries_but_respects_production
         dir,
         &[
             "check",
-            "--only=slop.duplicate-body,architecture.forbidden-dependency",
+            "--only=design.duplicate-body,architecture.forbidden-dependency",
             "--strict-coverage",
             "--format=json",
         ],
@@ -1899,7 +1926,7 @@ fn project_review_clone_lookup_accepts_global_unqualified_nullary_calls() {
     let dir = root.path();
     let args = [
         "check",
-        "--only=slop.duplicate-body",
+        "--only=design.duplicate-body",
         "--strict-coverage",
         "--format=json",
     ];

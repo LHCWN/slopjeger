@@ -9,7 +9,7 @@ const LOSSY: &str = "errors.lossy-conversion";
 const FAILURE: &str = "errors.failure-as-success";
 const MIXED: &str = "errors.mixed-domain-channels";
 const IGNORED: &str = "errors.ignored-result";
-const STUB: &str = "slop.placeholder-success";
+const STUB: &str = "errors.placeholder-success";
 
 fn run(id: &str, source: &str, header: &str, entry: &str) -> (String, Report) {
     run_with_policy(id, source, header, entry, POLICY, false)

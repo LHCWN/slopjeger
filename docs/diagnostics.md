@@ -50,9 +50,11 @@ Output should include rule version/schema version, canonical path, byte and disp
 ## Profiles and exit semantics
 
 - `minimal`: high-precision established or clearly contradictory patterns.
-- `slop`: proposed default; minimal plus validated anti-slop checks and nonblocking relevant reviews.
-- `strict`: opt-in experimental structural/architecture observations.
+- `default`: the five syntax checks. Selected automatically when no profile is specified.
+- `strict`: currently selects the same syntax checks as `default`. The pilot will evaluate opt-in structural and architecture checks.
 - Explicit policy determines project-specific enforcement. A newly implemented rule stays nonblocking/experimental until its accuracy is demonstrated.
+
+JSON reports use the selected name in `active_config.profile`. A report's configuration digest reflects that name. Finding fingerprints include the rule ID. When migrating profile settings, rule IDs or report consumers, use the names in the [configuration reference](configuration.md).
 
 Apply the following precedence once after aggregation. Severity order is info, warning, error.
 

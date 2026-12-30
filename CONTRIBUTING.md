@@ -35,6 +35,12 @@ The branch-clone fixture should report one advisory finding and exit 0. Exit 1 i
 
 When editing a rule, assert the diagnostic ID, exact range, related evidence and expected confidence. Include a legitimate negative and an abstention case. Use the [test strategy](docs/validation/testing.md) for the full shipped-rule acceptance matrix. For CLI contract changes, inspect the JSON diff and keep changes to the [goldens](crates/slopjeger-cli/tests/fixtures/golden/) and [schema](docs/schemas/check-report-v1.schema.json) in sync.
 
+## Add a rule or report a recurring mistake
+
+1. Describe what repeats, the expected behavior and a legitimate exception. Link independent occurrences when available. Supply a minimized C++ example and a case where the analyzer lacks enough evidence. For public submissions, use synthetic or authorized examples.
+2. Check the [rule catalog](docs/rules/catalog.md) for a matching rule. Add a regression fixture when an existing check should already cover the pattern. Choose an ID by the kind of issue and keep profile membership a separate policy decision.
+3. Today, a new check uses the compiled Rust catalog and the existing fixture workflow. When a check needs a new C++ fact, keep the extractor reusable and exercise it with independently specified policies. M5 will add typed rule declarations over reusable matchers, a pack validator and a local pinning workflow. [Rule interface](docs/architecture/rule-api.md) · [Planned authoring example](docs/plans/rule-extension.md#add-a-local-rule-and-share-it)
+
 ## Run the quality gates
 
 ```sh

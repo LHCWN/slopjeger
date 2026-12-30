@@ -17,7 +17,7 @@ pub const MAX_WORKERS: usize = 32;
 pub enum Profile {
     Minimal,
     #[default]
-    Slop,
+    Default,
     Strict,
 }
 
@@ -27,10 +27,10 @@ impl std::str::FromStr for Profile {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "minimal" => Ok(Self::Minimal),
-            "slop" => Ok(Self::Slop),
+            "default" => Ok(Self::Default),
             "strict" => Ok(Self::Strict),
             _ => Err(format!(
-                "unknown profile {value:?}; expected minimal, slop or strict"
+                "unknown profile {value:?}; expected minimal, default or strict"
             )),
         }
     }
