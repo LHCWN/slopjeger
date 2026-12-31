@@ -47,7 +47,25 @@ The comparison identity uses versioned, length-delimited fields for the rule ID 
 4. Report a new occurrence when its normalized site, a related witness or its resolved dependency target changed. A unique normalized site with verified coverage on both sides can gain a finding or change its evidence association even when the selected witness's text already existed at base. Repeated sites that cannot be paired individually remain uncertain. Check coverage at the finding and the paths its evidence depends on. A discovery gap without a known path applies across that side of the comparison. Operational failures on either side yield exit 2. Unsupported or unreported evidence chains can leave a finding uncertain. Raw preprocessing fragments that cannot be parsed as C++ retain their original spelling.
 5. Baseline application uses occurrence matching within each recorded path. Moved findings require review as possible new debt. Baseline entries with no candidate are stale when coverage of their source and evidence supports that conclusion. Clone groups also require coverage of potential peers across the production scope. Convention findings consult the coverage of their configured families.
 
-Comparison retains a per-run copy of bytes read by each scan and parses additional raw syntax on demand for matching. A lazily built index bounds witness searches to scopes with the matching anchor. Stage counts cover the original analysis scans. Historical rules, a dedicated review of newly added suppressions, and SARIF are tracked in the remaining M3 work packages.
+Comparison retains a per-run copy of bytes read by each scan and parses additional raw syntax on demand for matching and review. A lazily built index bounds witness searches to scopes with the matching anchor. Stage counts cover the original analysis scans.
+
+### Project history findings
+
+Select `errors.strategy-drift`, `architecture.new-component-cycle` or `design.duplicate-new-helper` with `--diff <revision>` and a project-wide selection. These advisory rules are opt-in and require a base. The engine retains the configured cohort observations, cycle projections or helper definitions needed by the selected rules. Each history rule proves its own change before recording an introduced finding. Its occurrence identity incorporates normalized base evidence when available. A matching inline suppression in the worktree is recorded in the comparison audit. The JSON `base_locations` refer to `comparison.base_revision`, and `related_locations` refer to the worktree. [Replay and limits](../validation/M3.md#project-history-replay)
+
+A cycle waiver records a match once it applies in every observing context. Helper review evaluates coverage against test-path patterns using the native path or the original Git path bytes.
+
+### Test and suppression review
+
+```sh
+slopjeger check . --diff HEAD --only tests.assertion-regression,review.new-suppression --format sarif
+```
+
+`tests.assertion-regression` pairs unique GoogleTest definitions using the normalized test declaration and enclosing scope. It recognizes a direct assertion replaced with literal true when the other statements match. It also recognizes a pure deletion of all direct modeled assertions. Both matched test files must have complete coverage. A positional scan requires a paired file. A cross-file match outside those pairs also requires a full search and coverage of potential counterpart paths. Conditional tests, redefined assertion macros, competing identities and rewrites that transfer test behavior to a new helper fall outside the supported comparison.
+
+`review.new-suppression` audits each added or retargeted registered next-line directive. The audit keeps the current directive, its reason and any finding fingerprints it matched, including findings hidden from the normal list. It compares the paired file, enclosing scope, rule, reason and the normalized syntax beginning at the first token of the next physical line. A wrapped target keeps its identity. Unchanged token order distinguishes identical statements after comment or whitespace edits. An increase among indistinguishable directives shows all current candidates with the excess count and an uncertain state. When other source tokens also change, equal multiplicities at indistinguishable sites can hide a retargeting. A next-line waiver for this rule hides its finding and records the finding's fingerprint and suppressed status in the audit. Both rules are advisory and require `--diff`. Changes to recognized root policy files are listed separately by path. [Replay](../validation/M3.md#review-and-export-replay)
+
+A directive in an unpaired file remains uncertain when base coverage is incomplete, since an uncovered base file might hold its prior occurrence. A paired file uses coverage at its own base path.
 
 ## Performance architecture
 

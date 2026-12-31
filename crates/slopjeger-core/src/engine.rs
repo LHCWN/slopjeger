@@ -45,6 +45,9 @@ pub fn scan_git_snapshots(
     settings: &Settings,
     workers: usize,
 ) -> Result<GitScan, Box<Report>> {
+    if let Some(report) = history_requires_diff(settings) {
+        return Err(Box::new(report));
+    }
     let snapshots = open_git(root, revision, paths)?;
     let options = git_options(&snapshots, workers);
     let mut base = scan(snapshots.base(), settings, options);
@@ -79,7 +82,22 @@ pub(crate) fn git_options(snapshots: &GitSnapshots, workers: usize) -> ScanOptio
 }
 
 pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) -> Report {
-    scan_inner(snapshot, settings, options, false)
+    history_requires_diff(settings)
+        .unwrap_or_else(|| scan_inner(snapshot, settings, options, false))
+}
+
+pub(crate) fn history_requires_diff(settings: &Settings) -> Option<Report> {
+    settings
+        .active
+        .rules
+        .keys()
+        .find(|id| rules::requires_diff(id))
+        .map(|id| {
+            Report::failed(
+                "invalid_request",
+                format!("{id} requires --diff <revision>"),
+            )
+        })
 }
 
 pub(crate) fn scan_inner(
@@ -132,6 +150,12 @@ pub(crate) fn scan_inner(
         .iter()
         .any(|rule| rule.local.is_some() && settings.active.rules.contains_key(rule.id));
     let project = Enabled::new(settings);
+    let requires_project_scope = project.conventions
+        || settings
+            .active
+            .rules
+            .keys()
+            .any(|id| project::policy::is_history_rule(id));
     report.coverage.excluded_files_or_directories = inventory.excluded.len();
     report.coverage.excluded = std::mem::take(&mut inventory.excluded);
     report
@@ -145,15 +169,13 @@ pub(crate) fn scan_inner(
         .coverage
         .issues
         .extend(inventory.discovery_errors.iter().map(|error| {
+            let raw_path = error.path.as_deref().filter(|path| !path.is_empty());
             CoverageIssue {
-                path: error
-                    .path
-                    .as_deref()
-                    .filter(|path| !path.is_empty())
-                    .map_or_else(|| ".".into(), display_path_bytes),
+                path: raw_path.map_or_else(|| ".".into(), display_path_bytes),
                 reason: "source_discovery_failed",
                 bytes: 0,
                 location: None,
+                test_path: raw_path.is_some_and(|path| settings.gtest_paths.includes_raw(path)),
             }
         }));
     let reason = "unsupported_git_path";
@@ -171,6 +193,7 @@ pub(crate) fn scan_inner(
             reason,
             bytes: source.size.unwrap_or_default(),
             location: None,
+            test_path: settings.gtest_paths.includes_raw(&source.path),
         });
     }
     report.coverage.skipped_files = inventory.unrepresentable.len();
@@ -234,6 +257,11 @@ pub(crate) fn scan_inner(
                 .collect::<Vec<_>>()
         })
     };
+    if options.partial_selection && requires_project_scope {
+        if let Some(record) = records.iter_mut().min_by(|a, b| a.path.cmp(&b.path)) {
+            record.reasons.insert("incomplete_project_scope");
+        }
+    }
     if project.any() {
         analyze_project(
             &mut records,
@@ -290,7 +318,7 @@ pub(crate) fn scan_inner(
     if settings.active.strict_coverage
         && (report.coverage.skipped_files > 0
             || report.coverage.partial_files > 0
-            || project.conventions && options.partial_selection)
+            || requires_project_scope && options.partial_selection)
     {
         report.errors.push(ReportError {
             code: "strict_coverage",
@@ -373,11 +401,6 @@ fn analyze_project(
             ));
         }
     }
-    if partial_selection && enabled.conventions {
-        if let Some(record) = records.iter_mut().min_by(|a, b| a.path.cmp(&b.path)) {
-            record.reasons.insert("incomplete_project_scope");
-        }
-    }
     let complete = !partial_selection
         && inventory.discovery_errors.is_empty()
         && inventory.unrepresentable.is_empty()
@@ -423,6 +446,7 @@ fn coverage_issue_key(issue: &CoverageIssue) -> (&str, &str, Option<(&str, usize
 
 struct FileReport {
     path: String,
+    test_path: bool,
     size: u64,
     parsed: bool,
     preprocessed: bool,
@@ -443,6 +467,7 @@ impl FileReport {
             reason,
             bytes: self.size,
             location,
+            test_path: self.test_path,
         });
     }
 
@@ -472,6 +497,7 @@ impl FileReport {
                 reason,
                 bytes: self.size,
                 location: None,
+                test_path: self.test_path,
             });
             if self.skipped {
                 *report.summary.skip_reasons.entry(reason).or_default() += 1;
@@ -505,6 +531,7 @@ fn analyze(
 ) -> FileReport {
     let mut result = FileReport {
         path: display_path(&entry.path),
+        test_path: settings.gtest_paths.includes(&entry.path),
         size: entry.size,
         parsed: false,
         preprocessed: false,
@@ -530,24 +557,22 @@ fn analyze(
     let Ok(text) = std::str::from_utf8(&bytes) else {
         return result.skip("invalid_utf8");
     };
+    let raw = !selection.is_empty()
+        || settings
+            .active
+            .rules
+            .contains_key(rules::ASSERTION_REGRESSION)
+            && rules::gtest_candidate(text, result.test_path);
     let semantic_parsed = preprocessor.is_some_and(|preprocessor| {
-        semantic::analyze(
-            preprocessor,
-            entry,
-            text,
-            settings,
-            &mut result,
-            !selection.is_empty(),
-        )
+        semantic::analyze(preprocessor, entry, text, settings, &mut result, raw)
     });
-    if !semantic_parsed || !selection.is_empty() {
+    if !semantic_parsed || raw {
         result.parsed = true;
         let Some(tree) = parse_cpp(&bytes) else {
             return result.skip("parser_unavailable");
         };
         analyze_syntax(
             tree.root_node(),
-            entry,
             text,
             settings,
             selection,
@@ -560,7 +585,6 @@ fn analyze(
 
 fn analyze_syntax(
     root: tree_sitter::Node<'_>,
-    entry: &SourceEntry,
     text: &str,
     settings: &Settings,
     selection: &[&Rule],
@@ -571,56 +595,18 @@ fn analyze_syntax(
         result.reasons.insert("parse_error");
     }
 
-    let mut gtest_from = settings.gtest_paths.includes(&entry.path).then_some(0);
-    let mut gtest_overrides = Vec::new();
-    if selection
+    let syntax = if selection
         .iter()
         .any(|rule| rule.id == "tests.trivial-assertion")
+        && rules::gtest_candidate(text, result.test_path)
     {
-        for node in rules::descendants(root) {
-            match node.kind() {
-                "preproc_include" if node.parent() == Some(root) && !node.has_error() => {
-                    if let Some(path) = node.child_by_field_name("path") {
-                        if matches!(
-                            &text[path.byte_range()],
-                            "<gtest/gtest.h>" | "\"gtest/gtest.h\""
-                        ) {
-                            gtest_from.get_or_insert(node.end_byte());
-                        }
-                    }
-                }
-                "preproc_def" | "preproc_function_def" => {
-                    if let Some(name) = node.child_by_field_name("name") {
-                        let name = &text[name.byte_range()];
-                        if rules::gtest_name(name) {
-                            gtest_overrides.push(name);
-                        }
-                    }
-                }
-                "preproc_call" => {
-                    let Some(directive) = node.child_by_field_name("directive") else {
-                        continue;
-                    };
-                    if text[directive.byte_range()].trim_start_matches('#').trim() != "undef" {
-                        continue;
-                    }
-                    if let Some(argument) = node.child_by_field_name("argument") {
-                        // The grammar may include a trailing line comment in the argument.
-                        let spelling = &text[argument.byte_range()];
-                        let name = spelling.split("//").next().unwrap_or_default().trim();
-                        if rules::gtest_name(name) {
-                            gtest_overrides.push(name);
-                        }
-                    }
-                }
-                _ => {}
-            }
+        rules::gtest_context(root, text, result.test_path)
+    } else {
+        Syntax {
+            text,
+            gtest_from: None,
+            gtest_overrides: Vec::new(),
         }
-    }
-    let syntax = Syntax {
-        text,
-        gtest_from,
-        gtest_overrides: &gtest_overrides,
     };
     let coordinates = Coordinates::new(text);
     let mut pending = vec![root];
@@ -680,6 +666,7 @@ fn analyze_syntax(
                             role: None,
                         })
                         .collect(),
+                    base_locations: Vec::new(),
                     suggestion: rule.suggestion,
                     legitimate_if: rule.legitimate_if,
                     fingerprint: digest(identity.as_bytes()),

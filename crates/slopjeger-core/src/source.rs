@@ -25,11 +25,20 @@ pub struct SourceRange {
 pub struct Position {
     pub line: usize,
     pub column: usize,
+    #[serde(skip)]
+    preceding_bom: bool,
+}
+
+impl Position {
+    pub fn column_without_bom(&self) -> usize {
+        self.column - usize::from(self.preceding_bom)
+    }
 }
 
 pub(crate) struct Coordinates {
     lines: Vec<usize>,
     utf8_extra: Vec<usize>,
+    has_bom: bool,
 }
 
 impl Coordinates {
@@ -45,7 +54,11 @@ impl Coordinates {
                 utf8_extra.push(index);
             }
         }
-        Self { lines, utf8_extra }
+        Self {
+            lines,
+            utf8_extra,
+            has_bom: text.starts_with('\u{feff}'),
+        }
     }
 
     pub(crate) fn position(&self, byte: usize) -> Position {
@@ -56,6 +69,7 @@ impl Coordinates {
         Position {
             line,
             column: byte - start - extra + 1,
+            preceding_bom: self.has_bom && line == 1 && byte >= 3,
         }
     }
 

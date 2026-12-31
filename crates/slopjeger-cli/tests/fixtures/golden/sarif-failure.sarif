@@ -1,0 +1,73 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+  "runs": [
+    {
+      "columnKind": "unicodeCodePoints",
+      "defaultEncoding": "utf-8",
+      "invocations": [
+        {
+          "executionSuccessful": false,
+          "exitCode": 2,
+          "toolExecutionNotifications": [
+            {
+              "descriptor": {
+                "id": "invalid_configuration"
+              },
+              "level": "error",
+              "message": {
+                "text": "unknown rule \"unknown.rule\""
+              }
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "active_config": null,
+        "comparison": null,
+        "config_digest": null,
+        "coverage": {
+          "analyzed_bytes": 0,
+          "analyzed_files": 0,
+          "complete": false,
+          "eligible_bytes": 0,
+          "eligible_files": 0,
+          "empty_scope": false,
+          "excluded": [],
+          "excluded_files_or_directories": 0,
+          "issues": [],
+          "partial_bytes": 0,
+          "partial_files": 0,
+          "scope": "project",
+          "skipped_bytes": 0,
+          "skipped_files": 0,
+          "stages": {
+            "git": 0,
+            "preprocessing": 0,
+            "project_index": 0,
+            "raw_parse": 0
+          }
+        },
+        "mode": "check",
+        "schema_version": 1,
+        "summary": {
+          "blocking_findings": 0,
+          "exit_code": 2,
+          "findings": 0,
+          "skip_reasons": {},
+          "stale_suppressions": 0,
+          "suppressed_findings": 0
+        },
+        "suppressions": []
+      },
+      "results": [],
+      "tool": {
+        "driver": {
+          "name": "slopjeger",
+          "rules": [],
+          "version": "0.1.0"
+        }
+      }
+    }
+  ],
+  "version": "2.1.0"
+}

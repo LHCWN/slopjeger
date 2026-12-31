@@ -1,0 +1,245 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+  "runs": [
+    {
+      "columnKind": "unicodeCodePoints",
+      "defaultEncoding": "utf-8",
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "exitCode": 0
+        }
+      ],
+      "originalUriBaseIds": {
+        "%SRCROOT%": {
+          "uri": "file:///scan-root/"
+        }
+      },
+      "properties": {
+        "active_config": {
+          "cpp_standard": "unknown",
+          "exclude": [],
+          "extensions": [
+            "c",
+            "cc",
+            "cpp",
+            "cxx",
+            "h",
+            "hh",
+            "hpp",
+            "hxx",
+            "inl",
+            "ipp",
+            "tpp"
+          ],
+          "fail_on": "warning",
+          "gtest_paths": [],
+          "max_file_bytes": 4000000,
+          "profile": "default",
+          "rules": {
+            "tests.assertion-regression": {
+              "blocking": false
+            }
+          },
+          "strict_coverage": false
+        },
+        "comparison": {
+          "base_coverage": {
+            "analyzed_bytes": 85,
+            "analyzed_files": 1,
+            "complete": true,
+            "eligible_bytes": 85,
+            "eligible_files": 1,
+            "empty_scope": false,
+            "excluded": [],
+            "excluded_files_or_directories": 0,
+            "issues": [],
+            "partial_bytes": 0,
+            "partial_files": 0,
+            "scope": "project",
+            "skipped_bytes": 0,
+            "skipped_files": 0,
+            "stages": {
+              "git": 1,
+              "preprocessing": 0,
+              "project_index": 0,
+              "raw_parse": 1
+            }
+          },
+          "base_revision": "0000000000000000000000000000000000000000",
+          "counts": {
+            "baselined": 0,
+            "introduced": 1,
+            "resolved": 0,
+            "stale": 0,
+            "suppressed": 0,
+            "uncertain": 0,
+            "unchanged": 0
+          },
+          "groups": [
+            {
+              "current": [
+                {
+                  "fingerprint": "a165b0c7ccbf06e618842b33fd63249f98d57f244c39b2907f740caa245cff76",
+                  "path": "test space#\u00e9%25.cpp",
+                  "range": {
+                    "end": {
+                      "column": 30,
+                      "line": 4
+                    },
+                    "end_byte": 89,
+                    "start": {
+                      "column": 11,
+                      "line": 4
+                    },
+                    "start_byte": 70
+                  },
+                  "suppressed": false
+                }
+              ],
+              "excess_current": 1,
+              "identity": "9c14b3444a76c9eb5a7cfe42db9ec69a8c1a3ddfb5a9731863697e7f444555fa",
+              "path": "test space#\u00e9%25.cpp",
+              "previous": [],
+              "previous_count": 0,
+              "rule_id": "tests.assertion-regression",
+              "state": "introduced"
+            }
+          ]
+        },
+        "config_digest": "b5eb0b7c425430f249e2762a53b1f3db875520d0821200c94ce478596075a024",
+        "coverage": {
+          "analyzed_bytes": 95,
+          "analyzed_files": 1,
+          "complete": true,
+          "eligible_bytes": 95,
+          "eligible_files": 1,
+          "empty_scope": false,
+          "excluded": [],
+          "excluded_files_or_directories": 0,
+          "issues": [],
+          "partial_bytes": 0,
+          "partial_files": 0,
+          "scope": "project",
+          "skipped_bytes": 0,
+          "skipped_files": 0,
+          "stages": {
+            "git": 1,
+            "preprocessing": 0,
+            "project_index": 0,
+            "raw_parse": 1
+          }
+        },
+        "mode": "diff",
+        "schema_version": 1,
+        "summary": {
+          "blocking_findings": 0,
+          "exit_code": 0,
+          "findings": 1,
+          "skip_reasons": {},
+          "stale_suppressions": 0,
+          "suppressed_findings": 0
+        },
+        "suppressions": []
+      },
+      "results": [
+        {
+          "baselineState": "new",
+          "fingerprints": {
+            "slopjegerRange/v1": "a165b0c7ccbf06e618842b33fd63249f98d57f244c39b2907f740caa245cff76"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test%20space%23%C3%A9%25.cpp",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "byteLength": 19,
+                  "byteOffset": 70,
+                  "endColumn": 30,
+                  "endLine": 4,
+                  "startColumn": 11,
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "A matched test lost a supported check that was present in the base revision."
+          },
+          "partialFingerprints": {
+            "slopjegerComparison/v2": "9c14b3444a76c9eb5a7cfe42db9ec69a8c1a3ddfb5a9731863697e7f444555fa"
+          },
+          "properties": {
+            "blocking": false,
+            "comparison_state": "introduced",
+            "confidence": "medium",
+            "evidence": [
+              "A supported assertion was replaced with a literal true condition."
+            ],
+            "legitimate_if": "The behavior is intentionally no longer part of this test's contract.",
+            "rule_version": 1,
+            "suggestion": "Review whether the test still checks the intended behavior."
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "message": {
+                "text": "previous assertion"
+              },
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "git://base/0000000000000000000000000000000000000000/original.cpp"
+                },
+                "region": {
+                  "byteLength": 20,
+                  "byteOffset": 59,
+                  "endColumn": 23,
+                  "endLine": 4,
+                  "startColumn": 3,
+                  "startLine": 4
+                }
+              },
+              "properties": {
+                "base_revision": "0000000000000000000000000000000000000000"
+              }
+            }
+          ],
+          "ruleId": "tests.assertion-regression",
+          "ruleIndex": 0
+        }
+      ],
+      "tool": {
+        "driver": {
+          "name": "slopjeger",
+          "rules": [
+            {
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "fullDescription": {
+                "text": "A matched test lost a supported check that was present in the base revision."
+              },
+              "help": {
+                "text": "Review whether the test still checks the intended behavior."
+              },
+              "id": "tests.assertion-regression",
+              "properties": {
+                "gate_eligible": false,
+                "rule_version": 1
+              },
+              "shortDescription": {
+                "text": "GoogleTest assertion weakened"
+              }
+            }
+          ],
+          "version": "0.1.0"
+        }
+      }
+    }
+  ],
+  "version": "2.1.0"
+}

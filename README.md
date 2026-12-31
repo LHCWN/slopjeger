@@ -2,7 +2,7 @@
 
 A source-only C++ linter in development for reviewing architecture changes, weakened tests, duplicated work and error-handling mistakes in human and agent patches.
 
-The `default` profile runs five advisory syntax checks without Git, a runtime compiler or a compilation database. Five opt-in local checks use bounded preprocessing and overload lookup to review error conversions, failure paths, ignored results and marked stubs. Three opt-in project checks review component dependencies, duplicate function bodies and error conventions. Use `slopjeger rules` to browse checks by rule namespace.
+The `default` profile runs five advisory syntax checks without Git, a runtime compiler or a compilation database. Five opt-in local checks use bounded preprocessing and overload lookup to review error conversions, failure paths, ignored results and marked stubs. Three opt-in project checks review component dependencies, duplicate function bodies and error conventions. Use `--diff` with the opt-in history and review checks to inspect project changes, weakened assertions and new inline suppressions. Use `--format sarif` to export a report for CI. Use `slopjeger rules` to browse checks by rule namespace.
 
 Build or install the preview with Rust 1.95.0 or newer and a C/C++ build toolchain.
 

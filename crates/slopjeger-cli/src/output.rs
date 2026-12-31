@@ -3,13 +3,19 @@ use slopjeger_core::comparison::State;
 use slopjeger_core::diagnostic::{Coverage, Report};
 use std::collections::BTreeSet;
 use std::io::{self, Write};
+use std::path::Path;
 
-pub(super) fn report(report: &Report, format: Format) -> io::Result<u8> {
+pub(super) fn report(report: &Report, format: Format, root: Option<&Path>) -> io::Result<u8> {
     let mut stdout = io::BufWriter::new(io::stdout().lock());
     let written = match format {
         Format::Json => serde_json::to_writer_pretty(&mut stdout, report)
             .map_err(io::Error::from)
             .and_then(|()| writeln!(stdout)),
+        Format::Sarif => {
+            serde_json::to_writer_pretty(&mut stdout, &crate::sarif::log(report, root))
+                .map_err(io::Error::from)
+                .and_then(|()| writeln!(stdout))
+        }
         Format::Text => text(report, &mut stdout, &mut io::stderr().lock()),
     }
     .and_then(|()| stdout.flush());
@@ -54,10 +60,27 @@ fn text(report: &Report, out: &mut impl Write, errors: &mut impl Write) -> io::R
                 start.column,
             )?;
         }
-        if finding
-            .related_locations
-            .iter()
-            .any(|location| location.role.is_some())
+        for location in &finding.base_locations {
+            let start = &location.range.start;
+            let revision = report
+                .comparison
+                .as_ref()
+                .and_then(|audit| audit.base_revision.as_deref())
+                .unwrap_or_default();
+            writeln!(
+                out,
+                "  base {} {revision}:{}:{}:{}",
+                location.role.unwrap_or("related").replace('_', " "),
+                location.path,
+                start.line,
+                start.column
+            )?;
+        }
+        if !finding.base_locations.is_empty()
+            || finding
+                .related_locations
+                .iter()
+                .any(|location| location.role.is_some())
         {
             for evidence in &finding.evidence {
                 writeln!(out, "  {evidence}")?;

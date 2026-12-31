@@ -196,6 +196,12 @@ pub struct ActiveRule {
     pub blocking: bool,
 }
 
+impl ActiveConfig {
+    pub fn rule_ids(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.rules.keys().copied()
+    }
+}
+
 #[derive(Debug)]
 pub struct Settings {
     pub(crate) active: ActiveConfig,

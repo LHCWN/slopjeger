@@ -1,7 +1,7 @@
 use super::FileReport;
 use crate::config::{digest, Settings};
 use crate::diagnostic::{Location, Report, ReportError, Suppression};
-use crate::project::{policy::ARCHITECTURE, ContextualFinding};
+use crate::project::{policy::NEW_CYCLE, ContextualFinding};
 use crate::rules;
 use crate::source::Coordinates;
 use std::collections::{BTreeMap, BTreeSet};
@@ -124,14 +124,22 @@ pub(super) fn apply_architecture(
             match comment {
                 Ok(directive) if indices.contains_key(&directive.path) => {
                     let site = (directive.path.clone(), directive.range.start_byte);
-                    active.insert(
-                        (
-                            entry.clone(),
-                            directive.path.clone(),
-                            directive.range.start.line + 1,
-                        ),
-                        site.clone(),
-                    );
+                    if directive.rule_id == NEW_CYCLE {
+                        report
+                            .cycle_suppression_contexts
+                            .entry(site.clone())
+                            .or_default()
+                            .insert(entry.clone());
+                    } else {
+                        active.insert(
+                            (
+                                entry.clone(),
+                                directive.path.clone(),
+                                directive.range.start.line + 1,
+                            ),
+                            site.clone(),
+                        );
+                    }
                     let audit = directives.entry(site).or_insert(directive);
                     if unverified {
                         audit.status = "unverified";
@@ -206,7 +214,7 @@ pub(super) fn apply_architecture(
         let record = &mut records[indices[&path]];
         record
             .suppressions
-            .retain(|other| other.rule_id != ARCHITECTURE || other.range.start_byte != start);
+            .retain(|other| other.rule_id != directive.rule_id || other.range.start_byte != start);
         directive.matches.sort_unstable();
         report.suppressions.push(directive);
     }

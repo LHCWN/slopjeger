@@ -62,4 +62,9 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install jsonschema==4.23.0
-      - run: python tools/validate-report-schema.py
+      - name: Validate JSON and SARIF reports
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json \
+            --output "$RUNNER_TEMP/sarif-schema.json"
+          python tools/validate-report-schema.py --sarif-schema "$RUNNER_TEMP/sarif-schema.json"

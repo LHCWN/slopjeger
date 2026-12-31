@@ -113,72 +113,139 @@ pub(crate) fn gtest_name(name: &str) -> bool {
         .any(|names| names.contains(&name))
 }
 
+pub(crate) fn gtest_candidate(text: &str, configured: bool) -> bool {
+    configured || text.contains("gtest/gtest.h")
+}
+
+pub(crate) fn gtest_context<'a>(root: Node<'_>, text: &'a str, configured: bool) -> Syntax<'a> {
+    let mut gtest_from = configured.then_some(0);
+    let mut gtest_overrides = Vec::new();
+    for node in descendants(root) {
+        match node.kind() {
+            "preproc_include" if node.parent() == Some(root) && !node.has_error() => {
+                if let Some(path) = node.child_by_field_name("path") {
+                    if matches!(
+                        &text[path.byte_range()],
+                        "<gtest/gtest.h>" | "\"gtest/gtest.h\""
+                    ) {
+                        gtest_from.get_or_insert(node.end_byte());
+                    }
+                }
+            }
+            "preproc_def" | "preproc_function_def" => {
+                if let Some(name) = node.child_by_field_name("name") {
+                    let name = &text[name.byte_range()];
+                    if gtest_name(name) {
+                        gtest_overrides.push(name);
+                    }
+                }
+            }
+            "preproc_call" => {
+                let Some(directive) = node.child_by_field_name("directive") else {
+                    continue;
+                };
+                if text[directive.byte_range()].trim_start_matches('#').trim() != "undef" {
+                    continue;
+                }
+                if let Some(argument) = node.child_by_field_name("argument") {
+                    // The grammar may include a trailing line comment in the argument.
+                    let spelling = &text[argument.byte_range()];
+                    let name = spelling.split("//").next().unwrap_or_default().trim();
+                    if gtest_name(name) {
+                        gtest_overrides.push(name);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Syntax {
+        text,
+        gtest_from,
+        gtest_overrides,
+    }
+}
+
 pub(super) fn trivial_assertion(node: Node<'_>, source: &Syntax<'_>) -> Option<Observation> {
-    if source
-        .gtest_from
-        .is_none_or(|offset| node.start_byte() < offset)
-    {
+    if !gtest_assertion(node, source)?.passing {
         return None;
     }
-    let function = field(node, "function")?;
-    let name = text(function, source.text);
-    if function.kind() != "identifier" || source.gtest_overrides.contains(&name) {
-        return None;
+    let mut scope = node.parent()?;
+    while !matches!(scope.kind(), "function_definition" | "lambda_expression") {
+        scope = scope.parent()?;
     }
-    let args = field(node, "arguments")?;
-    let mut args = children(args)
-        .filter(|child| child.is_named() && !child.is_extra())
-        .map(unparen);
-    let first = args.next()?;
-    let second = args.next();
-    let passing = match second {
-        None if TRUE.contains(&name) => {
-            first.kind() == "true" || constant_equality(first, source.text)
-        }
-        None if FALSE.contains(&name) => first.kind() == "false",
-        Some(second) if EQUAL.contains(&name) => {
-            args.next().is_none() && equal_literals(first, second, source.text)
-        }
-        _ => false,
-    };
-    if !passing || !in_gtest(node, source) {
-        return None;
-    }
+    gtest_test(scope, source)?;
     Some(Observation {
         range: node.byte_range(),
         related: Vec::new(),
     })
 }
 
-fn in_gtest(mut node: Node<'_>, source: &Syntax<'_>) -> bool {
-    // Match the closest function-like scope. A GoogleTest macro declaration
-    // is represented as a return-type-free function definition in the raw CST.
-    while let Some(parent) = node.parent() {
-        match parent.kind() {
-            "lambda_expression" => return false,
-            "function_definition" => {
-                let Some(declarator) = field(parent, "declarator") else {
-                    return false;
-                };
-                let Some(name) = field(declarator, "declarator") else {
-                    return false;
-                };
-                let test = text(name, source.text);
-                return field(parent, "type").is_none()
-                    && name.kind() == "identifier"
-                    && field(declarator, "parameters").is_some_and(|params| {
-                        children(params)
-                            .filter(|child| child.is_named() && !child.is_extra())
-                            .count()
-                            == 2
-                    })
-                    && TESTS.contains(&test)
-                    && !source.gtest_overrides.contains(&test);
-            }
-            _ => node = parent,
-        }
+pub(crate) struct Assertion {
+    pub passing: bool,
+    pub literal_true: bool,
+}
+
+pub(crate) fn gtest_assertion(node: Node<'_>, source: &Syntax<'_>) -> Option<Assertion> {
+    if node.kind() != "call_expression"
+        || source
+            .gtest_from
+            .is_none_or(|offset| node.start_byte() < offset)
+    {
+        return None;
     }
-    false
+    let function = field(node, "function")?;
+    let name = text(function, source.text);
+    if function.kind() != "identifier"
+        || ![TRUE, FALSE, EQUAL]
+            .iter()
+            .any(|names| names.contains(&name))
+        || source.gtest_overrides.contains(&name)
+        || node.has_error()
+    {
+        return None;
+    }
+    let mut args = children(field(node, "arguments")?)
+        .filter(|child| child.is_named() && !child.is_extra())
+        .map(unparen);
+    let first = args.next()?;
+    let (passing, literal_true) = match args.next() {
+        None if TRUE.contains(&name) => {
+            let literal_true = first.kind() == "true";
+            (
+                literal_true || constant_equality(first, source.text),
+                literal_true,
+            )
+        }
+        None if FALSE.contains(&name) => (first.kind() == "false", false),
+        Some(second) if EQUAL.contains(&name) && args.next().is_none() => {
+            (equal_literals(first, second, source.text), false)
+        }
+        _ => return None,
+    };
+    Some(Assertion {
+        passing,
+        literal_true,
+    })
+}
+
+pub(crate) fn gtest_test<'tree>(test: Node<'tree>, source: &Syntax<'_>) -> Option<Node<'tree>> {
+    if test.kind() != "function_definition" || field(test, "type").is_some() {
+        return None;
+    }
+    let declarator = field(test, "declarator")?;
+    let name = field(declarator, "declarator")?;
+    if name.kind() != "identifier"
+        || !TESTS.contains(&text(name, source.text))
+        || source.gtest_overrides.contains(&text(name, source.text))
+        || children(field(declarator, "parameters")?)
+            .filter(|child| child.is_named() && !child.is_extra())
+            .count()
+            != 2
+    {
+        return None;
+    }
+    field(test, "body")
 }
 
 fn unparen(mut node: Node<'_>) -> Node<'_> {

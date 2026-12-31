@@ -102,8 +102,8 @@ The default thresholds require six known peers, at least 80% dominance among kno
 
 ## History-aware convention drift
 
-For `errors.strategy-drift` (M3), derive the convention from the selected **base revision** or declared policy, not a sample contaminated with the new patch. Match old/new logical function identities conservatively; if ambiguous, report uncertainty rather than assuming a change.
+`slopjeger check . --diff HEAD --only errors.strategy-drift` applies the configured family thresholds to operations in the base revision. It excludes the evaluated operation from the vote. A new operation with a known outlying carrier can qualify. A changed operation must have previously used the dominant carrier and pair by unique qualified name, canonical parameter types and a matched file. The finding cites representative base definitions and the previous contract when available.
 
-Flag additions or changed interfaces deviating from the previous comparable cohort; distinguish a broad migration from a one-off addition. Suppress inferred drift if the evidence is insufficient, the new file is an explicit adapter, or the base describes genuinely different operations. Model migrations as a deliberate policy change, not an automatic error. Deduplicate against component inconsistency and attach local error mapping evidence when supported.
+The rule abstains for ambiguous definitions, incomplete families, adapter operations, and migrations in which a majority of the dominant base peers switch to the candidate carrier. If both convention rules surface the same operation and family, the report shows the historical finding and retains both observations in the comparison audit.
 
 This mechanism can later be reused for other *specific* conventions: synchronization primitive or mutex ownership model, logging abstraction, ownership conventions, project-specific result wrappers. Do not implement general statistical style inference for all code at once; each family needs its own role and exception model.

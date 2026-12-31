@@ -457,9 +457,13 @@ fn missing_blob_fails_only_the_affected_base_inputs() {
         review["comparison"]["base_errors"][0]["code"],
         "source_read_failed"
     );
-    assert_eq!(review["comparison"]["counts"]["introduced"], 0);
-    assert_eq!(review["comparison"]["counts"]["unchanged"], 1);
-    assert_eq!(review["comparison"]["counts"]["uncertain"], 1);
+    assert_eq!(
+        review["comparison"]["counts"],
+        serde_json::json!({
+            "introduced": 0, "unchanged": 1, "resolved": 0, "uncertain": 1,
+            "suppressed": 0, "baselined": 0, "stale": 0,
+        })
+    );
     assert_site_bytes(&review["findings"][0], root, b"return std::nullopt;");
 }
 
@@ -1476,10 +1480,14 @@ fn raw_git_paths_keep_original_names_and_skip_links() {
 }
 
 fn review(root: &Path, args: &[&str], status: i32) -> serde_json::Value {
+    review_format(root, args, status, "json")
+}
+
+fn review_format(root: &Path, args: &[&str], status: i32, format: &str) -> serde_json::Value {
     let output = Command::new(env!("CARGO_BIN_EXE_slopjeger"))
         .current_dir(root)
         .env("PATH", "")
-        .args(["check", "--format", "json"])
+        .args(["check", "--format", format])
         .args(args)
         .output()
         .unwrap();
@@ -1496,10 +1504,14 @@ fn review(root: &Path, args: &[&str], status: i32) -> serde_json::Value {
 
 fn assert_site_bytes(site: &serde_json::Value, root: &Path, bytes: &[u8]) {
     let path = site["path"].as_str().unwrap();
+    assert_range_bytes(site, &fs::read(root.join(path)).unwrap(), bytes);
+}
+
+fn assert_range_bytes(site: &serde_json::Value, source: &[u8], bytes: &[u8]) {
     let range = &site["range"];
     let start = range["start_byte"].as_u64().unwrap() as usize;
     let end = range["end_byte"].as_u64().unwrap() as usize;
-    assert_eq!(&fs::read(root.join(path)).unwrap()[start..end], bytes);
+    assert_eq!(&source[start..end], bytes);
 }
 
 #[test]
@@ -1536,6 +1548,32 @@ fn review_replays_source_policy_and_header_changes() {
     git(root, &["add", "-A"]);
     git(root, &["commit", "-m", "base"]);
 
+    let args = [
+        "--diff",
+        "HEAD",
+        "--only",
+        "bug.branch-clone,errors.lossy-conversion",
+    ];
+    write_files(
+        root,
+        &[
+            (".slopjeger.toml", config.as_bytes()),
+            (".slopjegerignore", b"ignored/**\n"),
+        ],
+    );
+    let policy_only = review(root, &args, 0);
+    assert_eq!(
+        policy_only["comparison"]["changed_policy"],
+        serde_json::json!([".slopjeger.toml", ".slopjegerignore"])
+    );
+    assert_eq!(
+        policy_only["comparison"]["counts"],
+        serde_json::json!({
+            "introduced": 0, "unchanged": 5, "resolved": 0, "uncertain": 0,
+            "suppressed": 1, "baselined": 0, "stale": 0,
+        })
+    );
+
     let reformatted = format!(
         "// insert a comment\n{}",
         BRANCH.replace("if (retry)", "if( retry )")
@@ -1556,12 +1594,6 @@ fn review_replays_source_policy_and_header_changes() {
         ],
     );
     fs::remove_file(root.join("old.cpp")).unwrap();
-    let args = [
-        "--diff",
-        "HEAD",
-        "--only",
-        "bug.branch-clone,errors.lossy-conversion",
-    ];
     let initial = review(root, &args, 0);
     assert_eq!(
         initial["comparison"]["counts"],
@@ -2179,8 +2211,13 @@ fn diff_introduces_a_finding_when_an_existing_overload_becomes_the_witness() {
     fs::write(root.join("api.hpp"), &changed).unwrap();
     assert_eq!(fs::read(root.join("caller.cpp")).unwrap(), caller);
     let report = review(root, &["--diff", "HEAD", "--only", rule], 0);
-    assert_eq!(report["comparison"]["counts"]["introduced"], 2);
-    assert_eq!(report["comparison"]["counts"]["uncertain"], 2);
+    assert_eq!(
+        report["comparison"]["counts"],
+        serde_json::json!({
+            "introduced": 2, "unchanged": 0, "resolved": 3, "uncertain": 2,
+            "suppressed": 0, "baselined": 0, "stale": 0,
+        })
+    );
     assert_eq!(report["summary"]["findings"], 4);
     for (index, declaration) in [
         (0, b"[[nodiscard]] int check(int, int = 0);".as_slice()),
@@ -2265,4 +2302,1151 @@ fn diff_introduces_a_clone_group_with_a_different_existing_peer() {
     assert_eq!(peer["path"], "c.cpp");
     assert_eq!(peer["role"], "clone_member");
     assert_site_bytes(peer, root, b"int gamma(int x, int y)");
+}
+
+#[test]
+fn project_history_reports_a_new_helper_with_a_committed_original() {
+    let repo = TempDir::new().unwrap();
+    let root = repo.path();
+    git(root, &["init", "--template="]);
+    let make = |name, factor| {
+        format!(
+        "int {name}(int x, int y) {{ int sum = x + y; sum = sum + y; return sum * {factor}; }}\n"
+    )
+    };
+    let original = make("original", 2);
+    write_files(root, &[("original.cpp", original.as_bytes())]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "base"]);
+    let rule = "design.duplicate-new-helper";
+
+    write_files(
+        root,
+        &[
+            (
+                "original.cpp",
+                format!("// Worktree line shift\n{original}").as_bytes(),
+            ),
+            ("clone.cpp", make("clone", 2).as_bytes()),
+            ("peer_one.cpp", make("peer_one", 7).as_bytes()),
+            ("peer_two.cpp", make("peer_two", 7).as_bytes()),
+        ],
+    );
+    let report = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert_eq!(report["comparison"]["counts"]["introduced"], 1);
+    assert_eq!(report["findings"].as_array().unwrap().len(), 1);
+    let finding = &report["findings"][0];
+    assert_eq!(finding["rule_id"], rule);
+    assert_eq!(finding["blocking"], false);
+    assert_eq!(finding["path"], "clone.cpp");
+    assert_site_bytes(finding, root, b"int clone(int x, int y)");
+    let original_site = &finding["base_locations"][0];
+    assert_eq!(original_site["path"], "original.cpp");
+    assert_eq!(original_site["role"], "original_helper");
+    let before = git(root, &["show", "HEAD:original.cpp"]);
+    assert_range_bytes(original_site, &before, b"int original(int x, int y)");
+    let worktree_site = &finding["related_locations"][0];
+    assert_eq!(worktree_site["path"], "original.cpp");
+    assert_site_bytes(worktree_site, root, b"int original(int x, int y)");
+    assert_ne!(worktree_site["range"], original_site["range"]);
+    let output = Command::new(env!("CARGO_BIN_EXE_slopjeger"))
+        .current_dir(root)
+        .env("PATH", "")
+        .args(["check", "--diff", "HEAD", "--only", rule])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let base_id = report["comparison"]["base_revision"].as_str().unwrap();
+    assert!(text.contains(&format!("base original helper {base_id}:original.cpp:1:1")));
+    let mut golden = report.clone();
+    golden["comparison"]["base_revision"] = serde_json::Value::String("0".repeat(40));
+    assert_eq!(
+        golden,
+        serde_json::from_str::<serde_json::Value>(include_str!(
+            "fixtures/golden/project-history.json"
+        ))
+        .unwrap()
+    );
+    assert_eq!(
+        review(
+            root,
+            &["--diff", "HEAD", "--only", rule, "--workers", "4"],
+            0
+        ),
+        report
+    );
+
+    fs::write(
+        root.join("clone.cpp"),
+        format!(
+            "// slopjeger-ignore-next-line[{rule}]: separate APIs\n{}",
+            make("clone", 2)
+        ),
+    )
+    .unwrap();
+    let suppressed = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert_eq!(suppressed["comparison"]["counts"]["suppressed"], 1);
+    assert_eq!(suppressed["suppressions"][0]["status"], "matched");
+    assert!(suppressed["findings"].as_array().unwrap().is_empty());
+
+    fs::write(root.join("clone.cpp"), make("clone", 2)).unwrap();
+    fs::remove_file(root.join("original.cpp")).unwrap();
+    let possible_rename = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert!(possible_rename["findings"].as_array().unwrap().is_empty());
+    fs::write(root.join("original.cpp"), original).unwrap();
+    write_files(root, &[("competing.cpp", make("clone", 2).as_bytes())]);
+    let ambiguous = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert!(ambiguous["findings"].as_array().unwrap().is_empty());
+    fs::remove_file(root.join("competing.cpp")).unwrap();
+    write_files(root, &[("unreadable.cpp", &[0xff])]);
+    let incomplete = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert!(!incomplete["coverage"]["complete"].as_bool().unwrap());
+    assert!(incomplete["findings"].as_array().unwrap().is_empty());
+
+    for args in [
+        vec!["--only", rule],
+        vec!["--only", rule, "--write-baseline", "baseline.json"],
+        vec!["--only", rule, "--baseline", "baseline.json"],
+    ] {
+        let failed = review(root, &args, 2);
+        assert_eq!(failed["errors"][0]["code"], "invalid_request");
+    }
+    assert!(!root.join("baseline.json").exists());
+}
+
+#[test]
+fn project_history_matches_test_coverage_against_raw_paths() {
+    let cases = [(
+        PathBuf::from("case%fixture.cpp"),
+        "case%25fixture.cpp",
+        "case%fixture.cpp",
+    )];
+    #[cfg(unix)]
+    let cases = {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        cases.into_iter().chain([(
+            PathBuf::from(OsString::from_vec(b"case\xfffixture.cpp".to_vec())),
+            "case%FFfixture.cpp",
+            "case*fixture.cpp",
+        )])
+    };
+    for (native, display, pattern) in cases {
+        let repo = TempDir::new().unwrap();
+        let root = repo.path();
+        git(root, &["init", "--template="]);
+        let original =
+            "int original(int x, int y) { int sum = x + y; sum = sum + y; return sum * 2; }\n";
+        fs::write(root.join("original.cpp"), original).unwrap();
+        fs::write(root.join(native), [0xff]).unwrap();
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-m", "base with an unreadable source"]);
+        fs::write(
+            root.join("clone.cpp"),
+            original.replace("original", "clone"),
+        )
+        .unwrap();
+        let args = ["--diff", "HEAD", "--only", "design.duplicate-new-helper"];
+
+        let production = review(root, &args, 0);
+        assert_eq!(production["coverage"]["issues"][0]["path"], display);
+        assert_eq!(
+            production["coverage"]["issues"][0]["reason"],
+            "invalid_utf8"
+        );
+        assert!(production["findings"].as_array().unwrap().is_empty());
+
+        fs::write(
+            root.join(".slopjeger.toml"),
+            format!("[scan]\ngtest_paths = [{pattern:?}]\n"),
+        )
+        .unwrap();
+        let test = review(root, &args, 0);
+        assert_eq!(test["coverage"]["issues"][0]["path"], display);
+        assert_eq!(
+            test["comparison"]["base_coverage"]["issues"][0]["path"],
+            display
+        );
+        assert_eq!(test["comparison"]["counts"]["introduced"], 1);
+        assert_eq!(test["findings"][0]["path"], "clone.cpp");
+        assert_site_bytes(&test["findings"][0], root, b"int clone(int x, int y)");
+    }
+}
+
+#[test]
+fn project_history_reports_drift_from_the_unmodified_base_cohort() {
+    let repo = TempDir::new().unwrap();
+    let root = repo.path();
+    git(root, &["init", "--template="]);
+    let rule = "errors.strategy-drift";
+    let config = include_str!("fixtures/project-conventions/.slopjeger.toml")
+        .replace(r#"["*.cpp"]"#, r#"["operations.cpp", "adapter.cpp"]"#);
+    let source = include_str!("fixtures/project-conventions/operations.cpp").replace(
+        "int outlier() { return 0; }",
+        "std::expected<void, Error> outlier() { return {}; }",
+    );
+    write_files(
+        root,
+        &[
+            (".slopjeger.toml", config.as_bytes()),
+            ("operations.cpp", source.as_bytes()),
+        ],
+    );
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "base"]);
+
+    let changed = source.replace(
+        "std::expected<void, Error> outlier() { return {}; }",
+        "int outlier() { return 0; }",
+    );
+    write_files(
+        root,
+        &[
+            ("operations.cpp", changed.as_bytes()),
+            ("adapter.cpp", b"int adapter() { return 0; }"),
+            ("outside.cpp", b"void broken("),
+        ],
+    );
+    let report = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert_eq!(report["comparison"]["counts"]["introduced"], 1);
+    assert_eq!(report["findings"].as_array().unwrap().len(), 1);
+    assert!(!report["coverage"]["complete"].as_bool().unwrap());
+    let finding = &report["findings"][0];
+    assert_eq!(finding["rule_id"], rule);
+    assert_eq!(finding["path"], "operations.cpp");
+    assert_eq!(finding["blocking"], false);
+    assert_site_bytes(finding, root, b"int outlier()");
+    let before = git(root, &["show", "HEAD:operations.cpp"]);
+    let prior = &finding["base_locations"][0];
+    assert_eq!(prior["path"], "operations.cpp");
+    assert_eq!(prior["role"], "previous_contract");
+    assert_range_bytes(prior, &before, b"std::expected<void, Error> outlier()");
+    let peer = &finding["base_locations"][1];
+    assert_eq!(peer["path"], "operations.cpp");
+    assert_eq!(peer["role"], "convention_peer");
+    assert_range_bytes(peer, &before, b"std::expected<void, Error> fifth()");
+    assert!(finding["evidence"][1]
+        .as_str()
+        .unwrap()
+        .contains("5 of 6 known base peers"));
+
+    let both = review(
+        root,
+        &[
+            "--diff",
+            "HEAD",
+            "--only",
+            rule,
+            "--only",
+            "errors.inconsistent-strategy",
+        ],
+        0,
+    );
+    let same_operation: Vec<_> = both["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|site| site["path"] == finding["path"] && site["range"] == finding["range"])
+        .collect();
+    assert_eq!(same_operation.len(), 1);
+    assert_eq!(same_operation[0]["rule_id"], rule);
+
+    let changed_peer = changed.replace(
+        "std::expected<void, Error> second() { return {}; }",
+        "int second() { return 0; }",
+    );
+    fs::write(root.join("operations.cpp"), changed_peer).unwrap();
+    let history = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert_eq!(history["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(history["findings"][0]["evidence"], finding["evidence"]);
+
+    let mut ambiguous = changed;
+    ambiguous.push_str("int outlier(int code) { return code; }\n");
+    fs::write(root.join("operations.cpp"), ambiguous).unwrap();
+    let report = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert!(report["findings"].as_array().unwrap().is_empty());
+
+    fs::write(
+        root.join("operations.cpp"),
+        source.replace(
+            "std::expected<void, Error> outlier() { return {}; }",
+            "\nstd::expected<void, Error> outlier() { return {}; }",
+        ),
+    )
+    .unwrap();
+    let report = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert!(report["findings"].as_array().unwrap().is_empty());
+
+    let migration = source
+        .lines()
+        .map(|line| {
+            if ["first", "second", "third", "fourth", "fifth", "outlier"]
+                .iter()
+                .any(|name| line.starts_with(&format!("std::expected<void, Error> {name}() {{")))
+            {
+                line.replace("std::expected<void, Error>", "std::optional<int>")
+            } else {
+                line.to_owned()
+            }
+        })
+        .filter(|line| line != "std::expected<void, Error> first();")
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(
+        root.join("operations.cpp"),
+        format!("namespace std {{ template<class T> struct optional {{}}; }}\n{migration}\n"),
+    )
+    .unwrap();
+    let migrated = review(
+        root,
+        &[
+            "--diff",
+            "HEAD",
+            "--only",
+            rule,
+            "--only",
+            "errors.inconsistent-strategy",
+        ],
+        0,
+    );
+    assert_eq!(migrated["project"]["cohorts"][0]["carriers"]["optional"], 6);
+    assert!(migrated["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|finding| finding["rule_id"] != rule));
+
+    let base_without_outlier =
+        source.replace("std::expected<void, Error> outlier() { return {}; }\n", "");
+    fs::write(root.join("operations.cpp"), base_without_outlier).unwrap();
+    git(root, &["add", "operations.cpp"]);
+    git(root, &["commit", "-m", "base without outlier"]);
+    fs::write(
+        root.join("operations.cpp"),
+        source.replace(
+            "std::expected<void, Error> outlier() { return {}; }",
+            "int outlier() { return 0; }",
+        ),
+    )
+    .unwrap();
+    let added = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert_eq!(added["comparison"]["counts"]["introduced"], 1);
+    assert_eq!(
+        added["findings"][0]["base_locations"][0]["role"],
+        "convention_peer"
+    );
+}
+
+#[test]
+fn project_history_uses_the_edge_that_expands_a_component_cycle() {
+    let repo = TempDir::new().unwrap();
+    let root = repo.path();
+    git(root, &["init", "--template="]);
+    let config = br#"
+[architecture]
+cycle_kinds = ["include"]
+adapters = ["b/adapter.cpp"]
+
+[[architecture.components]]
+name = "a"
+paths = ["a/**"]
+[[architecture.components]]
+name = "b"
+paths = ["b/**"]
+[[architecture.components]]
+name = "c"
+paths = ["c/**"]
+"#;
+    write_files(
+        root,
+        &[
+            (".slopjeger.toml", config),
+            ("a/api.hpp", b"void a_api();\n"),
+            ("b/api.hpp", b"void b_api();\n"),
+            ("c/api.hpp", b"void c_api();\n"),
+            ("a/a.cpp", b"#include \"../b/api.hpp\"\n"),
+            ("b/b.cpp", b"#include \"../a/api.hpp\"\n"),
+            ("c/c.cpp", b"#include \"../a/api.hpp\"\n"),
+        ],
+    );
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "base"]);
+
+    let rule = "architecture.new-component-cycle";
+    write_files(root, &[("b/adapter.cpp", b"#include \"../c/api.hpp\"\n")]);
+    let allowed = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert!(allowed["findings"].as_array().unwrap().is_empty());
+    assert_eq!(allowed["project"]["cycles"].as_array().unwrap().len(), 1);
+
+    write_files(
+        root,
+        &[(
+            "b/b.cpp",
+            b"#include \"../a/api.hpp\"\r\n#include \"../c/api.hpp\"\r\n",
+        )],
+    );
+    let report = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert_eq!(report["comparison"]["counts"]["introduced"], 1);
+    assert_eq!(report["findings"].as_array().unwrap().len(), 1);
+    let finding = &report["findings"][0];
+    assert_eq!(finding["rule_id"], rule);
+    assert_eq!(finding["path"], "b/b.cpp");
+    assert_site_bytes(finding, root, b"\"../c/api.hpp\"");
+    assert_eq!(finding["evidence"][0], "Component cycle: b -> c -> a -> b");
+    let witness = finding["related_locations"].as_array().unwrap();
+    assert_eq!(witness.len(), 2);
+    assert_eq!(witness[0]["path"], "c/c.cpp");
+    assert_eq!(witness[0]["role"], "cycle_edge");
+    assert_site_bytes(&witness[0], root, b"\"../a/api.hpp\"");
+    assert_eq!(witness[1]["path"], "a/a.cpp");
+    assert_site_bytes(&witness[1], root, b"\"../b/api.hpp\"");
+    assert_eq!(report["coverage"]["stages"]["git"], 1);
+
+    let scoped = review(root, &["b/b.cpp", "--diff", "HEAD", "--only", rule], 0);
+    assert!(scoped["findings"].as_array().unwrap().is_empty());
+    assert_eq!(
+        scoped["coverage"]["issues"][0]["reason"],
+        "incomplete_project_scope"
+    );
+}
+
+#[test]
+fn project_history_cycles_require_compatible_supported_edges() {
+    let repo = TempDir::new().unwrap();
+    let root = repo.path();
+    git(root, &["init", "--template="]);
+    write_files(
+        root,
+        &[
+            (
+                ".slopjeger.toml",
+                br#"
+[architecture]
+cycle_kinds = ["include"]
+[[architecture.components]]
+name = "a"
+paths = ["a.hpp"]
+[[architecture.components]]
+name = "b"
+paths = ["b.hpp"]
+"#,
+            ),
+            (
+                "a.hpp",
+                b"#pragma once\n#if defined(PICK)\n#include \"b.hpp\"\n#endif\n",
+            ),
+            ("b.hpp", b"#pragma once\n"),
+            ("first.cpp", b"#define PICK 1\n#include \"a.hpp\"\n"),
+            ("second.cpp", b"#include \"b.hpp\"\n"),
+            ("bad.cpp", b"void incomplete("),
+        ],
+    );
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "base"]);
+    let rule = "architecture.new-component-cycle";
+    write_files(
+        root,
+        &[(
+            "b.hpp",
+            b"#pragma once\n#if !defined(PICK)\n#include \"a.hpp\"\n#endif\n",
+        )],
+    );
+    let exclusive = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert!(exclusive["findings"].as_array().unwrap().is_empty());
+    write_files(
+        root,
+        &[(
+            "b.hpp",
+            b"#pragma once\n#if defined(PICK)\n#include \"a.hpp\"\n#endif\n",
+        )],
+    );
+    let compatible = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert_eq!(compatible["comparison"]["counts"]["introduced"], 1);
+    assert_eq!(compatible["findings"][0]["path"], "b.hpp");
+    assert_site_bytes(&compatible["findings"][0], root, b"\"a.hpp\"");
+    assert_eq!(
+        compatible["findings"][0]["evidence"][1],
+        "Edges observed together in first.cpp."
+    );
+    let witness = &compatible["findings"][0]["related_locations"][0];
+    assert_eq!(witness["path"], "a.hpp");
+    assert_site_bytes(witness, root, b"\"b.hpp\"");
+    assert!(!compatible["comparison"]["base_coverage"]["complete"]
+        .as_bool()
+        .unwrap());
+
+    write_files(root, &[("b.hpp", format!("#pragma once\n#if defined(PICK)\n// slopjeger-ignore-next-line[{rule}]: intentional companion headers\n#include \"a.hpp\"\n#endif\n").as_bytes())]);
+    let waived = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert_eq!(waived["comparison"]["counts"]["suppressed"], 1);
+    assert_eq!(waived["suppressions"][0]["path"], "b.hpp");
+    assert_eq!(waived["suppressions"][0]["status"], "matched");
+    assert!(waived["findings"].as_array().unwrap().is_empty());
+
+    write_files(root, &[("b.hpp", b"#pragma once\n#if defined(PICK)\n#include \"a.hpp\"\n#include \"absent.hpp\"\n#endif\n")]);
+    let unsupported = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert!(unsupported["findings"].as_array().unwrap().is_empty());
+    assert!(!unsupported["coverage"]["complete"].as_bool().unwrap());
+}
+
+#[test]
+fn m3_review_reports_weakened_assertions_in_matched_tests() {
+    let repo = TempDir::new().unwrap();
+    let root = repo.path();
+    git(root, &["init", "--template="]);
+    let base = "#include <gtest/gtest.h>\r\nTEST(Api, Reads) {\r\n  read();\r\n  EXPECT_EQ(read(), 7);\r\n}\r\n";
+    write_files(root, &[("original.cpp", base.as_bytes())]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "base"]);
+    let rule = "tests.assertion-regression";
+    let args = ["--diff", "HEAD", "--only", rule];
+    assert_eq!(
+        review(root, &["--only", rule], 2)["errors"][0]["code"],
+        "invalid_request"
+    );
+
+    let moved = "test space#é%.cpp";
+    let reported_path = "test space#é%25.cpp";
+    fs::rename(root.join("original.cpp"), root.join(moved)).unwrap();
+    let clean = review(root, &args, 0);
+    assert!(clean["findings"].as_array().unwrap().is_empty());
+    assert_eq!(
+        clean["comparison"]["counts"],
+        serde_json::json!({
+            "introduced": 0, "unchanged": 0, "resolved": 0, "uncertain": 0,
+            "suppressed": 0, "baselined": 0, "stale": 0
+        })
+    );
+
+    let after = base.replace("EXPECT_EQ(read(), 7)", "/* 😀 */ EXPECT_TRUE((true))");
+    fs::write(root.join(moved), &after).unwrap();
+    let json = review(root, &args, 0);
+    let issue = &json["findings"][0];
+    assert_eq!(issue["rule_id"], rule);
+    assert_eq!(issue["path"], reported_path);
+    assert_eq!(
+        issue["range"]["start"],
+        serde_json::json!({ "line": 4, "column": 11 })
+    );
+    assert_eq!(issue["blocking"], false);
+    assert_range_bytes(issue, after.as_bytes(), b"EXPECT_TRUE((true))");
+    let prior = &issue["base_locations"][0];
+    assert_eq!(prior["role"], "previous_assertion");
+    assert_eq!(prior["path"], "original.cpp");
+    assert_range_bytes(
+        prior,
+        &git(root, &["show", "HEAD:original.cpp"]),
+        b"EXPECT_EQ(read(), 7)",
+    );
+    assert_eq!(json["comparison"]["counts"]["introduced"], 1);
+    assert_eq!(
+        json,
+        review(
+            root,
+            &["--diff", "HEAD", "--only", rule, "--workers", "4"],
+            0
+        )
+    );
+
+    let sarif = review_format(root, &args, 0, "sarif");
+    let run = &sarif["runs"][0];
+    let result = &run["results"][0];
+    assert_eq!(run["columnKind"], "unicodeCodePoints");
+    assert_eq!(
+        run["invocations"][0]["exitCode"],
+        json["summary"]["exit_code"]
+    );
+    assert_eq!(result["ruleId"], rule);
+    assert_eq!(result["baselineState"], "new");
+    assert_eq!(
+        result["fingerprints"]["slopjegerRange/v1"],
+        issue["fingerprint"]
+    );
+    assert_eq!(
+        result["partialFingerprints"]["slopjegerComparison/v2"],
+        json["comparison"]["groups"][0]["identity"]
+    );
+    let physical = &result["locations"][0]["physicalLocation"];
+    assert_eq!(
+        physical["artifactLocation"]["uri"],
+        "test%20space%23%C3%A9%25.cpp"
+    );
+    assert_eq!(physical["artifactLocation"]["uriBaseId"], "%SRCROOT%");
+    assert_eq!(physical["region"]["startColumn"], 11);
+    assert_eq!(physical["region"]["endColumn"], 30);
+    assert_eq!(
+        physical["region"]["byteOffset"],
+        issue["range"]["start_byte"]
+    );
+    assert_eq!(
+        physical["region"]["byteLength"],
+        b"EXPECT_TRUE((true))".len()
+    );
+    let revision = json["comparison"]["base_revision"].as_str().unwrap();
+    let related = &result["relatedLocations"][0];
+    assert_eq!(
+        related["physicalLocation"]["artifactLocation"]["uri"],
+        format!("git://base/{revision}/original.cpp")
+    );
+    assert_eq!(
+        related["physicalLocation"]["region"]["byteOffset"],
+        prior["range"]["start_byte"]
+    );
+    assert_eq!(related["properties"]["base_revision"], revision);
+    assert!(related["physicalLocation"]["artifactLocation"]["uriBaseId"].is_null());
+    let mut golden = sarif.clone();
+    golden["runs"][0]["originalUriBaseIds"]["%SRCROOT%"]["uri"] = "file:///scan-root/".into();
+    let normalized = serde_json::to_string(&golden)
+        .unwrap()
+        .replace(revision, &"0".repeat(40));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&normalized).unwrap(),
+        serde_json::from_str::<serde_json::Value>(include_str!(
+            "fixtures/golden/sarif-review.sarif"
+        ))
+        .unwrap()
+    );
+
+    let both = review(
+        root,
+        &[
+            "--diff",
+            "HEAD",
+            "--only",
+            rule,
+            "--only",
+            "tests.trivial-assertion",
+        ],
+        0,
+    );
+    assert_eq!(both["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(both["findings"][0]["rule_id"], rule);
+    let ident = &json["comparison"]["groups"][0]["identity"];
+    fs::write(root.join(moved), format!("\r\n{after}")).unwrap();
+    let shifted = review_format(root, &args, 0, "sarif");
+    let shifted = &shifted["runs"][0]["results"][0];
+    assert_eq!(
+        shifted["partialFingerprints"]["slopjegerComparison/v2"],
+        ident.as_str().unwrap()
+    );
+    assert_ne!(shifted["fingerprints"], result["fingerprints"]);
+
+    let removed = base.replace("  EXPECT_EQ(read(), 7);\r\n", "");
+    fs::write(root.join(moved), &removed).unwrap();
+    let deleted = review(root, &args, 0);
+    assert_eq!(deleted["comparison"]["counts"]["introduced"], 1);
+    assert_range_bytes(
+        &deleted["findings"][0],
+        removed.as_bytes(),
+        b"TEST(Api, Reads)",
+    );
+
+    for candidate in [
+        base.replace("EXPECT_EQ(read(), 7)", "EXPECT_TRUE(read() == 7)"),
+        base.replace("EXPECT_EQ(read(), 7)", "verify_read()"),
+        base.replace(
+            "EXPECT_EQ(read(), 7);",
+            "\r\n#if CHECK\r\n  EXPECT_TRUE(true);\r\n#endif",
+        ),
+        base.replace("TEST(Api, Reads)", "TEST(Api, AnotherCase)")
+            .replace("EXPECT_EQ(read(), 7)", "EXPECT_TRUE(true)"),
+        format!("#define EXPECT_TRUE(v) my_assert(v)\r\n{after}"),
+    ] {
+        fs::write(root.join(moved), candidate).unwrap();
+        assert!(review(root, &args, 0)["findings"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+
+    fs::write(root.join(moved), &after).unwrap();
+    write_files(root, &[("competing.cpp", base.as_bytes())]);
+    assert!(review(root, &args, 0)["findings"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn m3_review_audits_an_added_waiver_that_hides_a_finding() {
+    let repo = TempDir::new().unwrap();
+    let root = repo.path();
+    git(root, &["init", "--template="]);
+    let branch = "  if (flag) { run(); } else { run(); }\n";
+    let opening = "void entry(bool flag) {\n";
+    let waiver = "  // slopjeger-ignore-next-line[bug.branch-clone]: intentional here\n";
+    let waived = format!("{opening}{waiver}{branch}}}\n");
+    write_files(
+        root,
+        &[("source.cpp", format!("{opening}{branch}}}\n").as_bytes())],
+    );
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "base"]);
+    let rule = "review.new-suppression";
+    let args = [
+        "--diff",
+        "HEAD",
+        "--only",
+        rule,
+        "--only",
+        "bug.branch-clone",
+    ];
+    fs::write(root.join("source.cpp"), &waived).unwrap();
+    let report = review(root, &args, 0);
+    let finding = &report["findings"][0];
+    assert_eq!(report["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(finding["rule_id"], rule);
+    assert_eq!(finding["path"], "source.cpp");
+    assert_site_bytes(finding, root, waiver.trim().as_bytes());
+    let directive = &report["suppressions"][0];
+    assert_eq!(directive["status"], "matched");
+    assert_eq!(directive["range"], finding["range"]);
+    assert_eq!(directive["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        report["comparison"]["counts"],
+        serde_json::json!({
+            "introduced": 1, "unchanged": 0, "resolved": 0, "uncertain": 0,
+            "suppressed": 1, "baselined": 0, "stale": 0
+        })
+    );
+    let groups = report["comparison"]["groups"].as_array().unwrap();
+    assert!(groups
+        .iter()
+        .any(|group| group["rule_id"] == "bug.branch-clone"
+            && group["current"][0]["fingerprint"] == directive["matches"][0]
+            && group["current"][0]["suppressed"] == true));
+    assert!(groups
+        .iter()
+        .any(|group| group["rule_id"] == rule && group["state"] == "introduced"));
+    let sarif = review_format(root, &args, 0, "sarif");
+    assert_eq!(
+        sarif["runs"][0]["properties"]["suppressions"],
+        report["suppressions"]
+    );
+    assert_eq!(
+        sarif["runs"][0]["properties"]["comparison"],
+        report["comparison"]
+    );
+
+    let review_waiver =
+        "  // slopjeger-ignore-next-line[review.new-suppression]: approved review exception\n";
+    fs::write(
+        root.join("source.cpp"),
+        format!("{opening}{review_waiver}{waiver}{branch}}}\n"),
+    )
+    .unwrap();
+    let waived_review = review(root, &args, 0);
+    assert_eq!(waived_review["comparison"]["counts"]["suppressed"], 2);
+    assert_eq!(waived_review["findings"].as_array().unwrap().len(), 1);
+    assert_site_bytes(
+        &waived_review["findings"][0],
+        root,
+        review_waiver.trim().as_bytes(),
+    );
+    let review_directive = &waived_review["suppressions"][0];
+    assert_eq!(review_directive["status"], "matched");
+    assert!(waived_review["comparison"]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|group| group["rule_id"] == rule
+            && group["current"][0]["suppressed"] == true
+            && group["current"][0]["fingerprint"] == review_directive["matches"][0]));
+    fs::write(root.join("source.cpp"), &waived).unwrap();
+
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "adopt waiver"]);
+    let wrapped = "  if (flag) {\n    run();\n  } else {\n    run();\n  }\n";
+    for tail in ["", "void unrelated() {}\n"] {
+        fs::write(
+            root.join("source.cpp"),
+            format!("{opening}{waiver}{wrapped}}}\n{tail}"),
+        )
+        .unwrap();
+        let reformatted = review(root, &args, 0);
+        assert_eq!(reformatted["suppressions"][0]["status"], "matched");
+        assert!(reformatted["findings"].as_array().unwrap().is_empty());
+    }
+    fs::rename(root.join("source.cpp"), root.join("renamed.cpp")).unwrap();
+    fs::write(
+        root.join("renamed.cpp"),
+        format!("// Move down a line\n{waived}"),
+    )
+    .unwrap();
+    assert!(review(root, &args, 0)["findings"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "move the existing waiver"]);
+    fs::write(
+        root.join("renamed.cpp"),
+        format!("{opening}{waiver}{branch}{waiver}{branch}}}\n"),
+    )
+    .unwrap();
+    let repeated = review(root, &args, 0);
+    let review_group = repeated["comparison"]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["rule_id"] == rule)
+        .unwrap();
+    assert_eq!(review_group["state"], "uncertain");
+    assert_eq!(review_group["excess_current"], 1);
+    assert_eq!(review_group["current"].as_array().unwrap().len(), 2);
+
+    fs::write(
+        root.join("renamed.cpp"),
+        format!(
+            "{opening}{branch}}}\nconst char* text = \"{}\";\n",
+            waiver.trim()
+        ),
+    )
+    .unwrap();
+    let removed = review(root, &args, 0);
+    assert!(removed["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|finding| finding["rule_id"] != rule));
+
+    fs::write(
+        root.join("renamed.cpp"),
+        format!("{opening}{waiver}{branch}{branch}}}\n"),
+    )
+    .unwrap();
+    git(root, &["add", "-A"]);
+    git(
+        root,
+        &[
+            "commit",
+            "-m",
+            "waive the first of two identical statements",
+        ],
+    );
+    fs::write(
+        root.join("renamed.cpp"),
+        format!("{opening}{branch}{waiver}{branch}}}\n"),
+    )
+    .unwrap();
+    let retargeted = review(root, &["--diff", "HEAD", "--only", rule], 0);
+    assert_eq!(retargeted["comparison"]["counts"]["introduced"], 1);
+    assert_eq!(retargeted["findings"][0]["range"]["start"]["line"], 3);
+}
+
+#[test]
+fn m3_review_keeps_sarif_exit_and_failure_details_in_sync_with_json() {
+    let repo = TempDir::new().unwrap();
+    let root = repo.path();
+    git(root, &["init", "--template="]);
+    write_files(root, &[("main.cpp", BRANCH.as_bytes())]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "base"]);
+    fs::write(root.join("truncated.cpp"), "void truncated(").unwrap();
+
+    for args in [
+        &["--diff", "invalid-revision"][..],
+        &["--diff", "HEAD", "--strict-coverage"][..],
+        &["--workers", "0"][..],
+    ] {
+        let json = review(root, args, 2);
+        let sarif = review_format(root, args, 2, "sarif");
+        let run = &sarif["runs"][0];
+        assert_eq!(
+            run["invocations"][0]["exitCode"],
+            json["summary"]["exit_code"]
+        );
+        assert_eq!(run["invocations"][0]["executionSuccessful"], false);
+        assert_eq!(run["properties"]["coverage"], json["coverage"]);
+        assert_eq!(
+            run["invocations"][0]["toolExecutionNotifications"][0]["descriptor"]["id"],
+            json["errors"][0]["code"]
+        );
+    }
+
+    let failure = review_format(root, &["--only", "unknown.rule"], 2, "sarif");
+    assert_eq!(
+        failure,
+        serde_json::from_str::<serde_json::Value>(include_str!(
+            "fixtures/golden/sarif-failure.sarif"
+        ))
+        .unwrap()
+    );
+
+    let source = "\u{feff}void f(bool flag) { /* 🦀 */ if (flag) g(); else g(); }\r\n";
+    fs::write(root.join("main.cpp"), source).unwrap();
+    let args = ["main.cpp", "--only", "bug.branch-clone"];
+    let json = review(root, &args, 0);
+    let sarif = review_format(root, &args, 0, "sarif");
+    let finding = &json["findings"][0];
+    let region = &sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["region"];
+    let start = source.find("if (").unwrap();
+    assert_eq!(region["byteOffset"], start);
+    assert_eq!(region["startColumn"], source[..start].chars().count());
+    assert_eq!(
+        finding["range"]["start"]["column"],
+        source[..start].chars().count() + 1
+    );
+}
+
+#[test]
+fn m3_review_abstains_when_either_cross_file_counterpart_was_skipped() {
+    let repo = TempDir::new().unwrap();
+    let root = repo.path();
+    git(root, &["init", "--template="]);
+    let original = "#include <gtest/gtest.h>\nTEST(Api, Reads) { EXPECT_EQ(read(), 7); }\n";
+    let weakened = original.replace("EXPECT_EQ(read(), 7)", "EXPECT_TRUE(true)");
+    let padding = format!("// {}\n", "a".repeat(512));
+    write_files(root, &[("a.cpp", original.as_bytes())]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "base test"]);
+    let args = [
+        "--diff",
+        "HEAD",
+        "--only",
+        "tests.assertion-regression",
+        "--max-file-bytes",
+        "256",
+    ];
+
+    write_files(
+        root,
+        &[
+            ("a.cpp", format!("{padding}{original}").as_bytes()),
+            ("b.cpp", weakened.as_bytes()),
+        ],
+    );
+    let report = review(root, &args, 0);
+    assert_eq!(report["coverage"]["issues"][0]["path"], "a.cpp");
+    assert_eq!(report["coverage"]["issues"][0]["reason"], "file_byte_limit");
+    assert_eq!(report["comparison"]["counts"]["introduced"], 0);
+    assert!(report["findings"].as_array().unwrap().is_empty());
+
+    write_files(
+        root,
+        &[
+            ("a.cpp", original.as_bytes()),
+            ("b.cpp", format!("{padding}{weakened}").as_bytes()),
+        ],
+    );
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "base with skipped candidate"]);
+    fs::remove_file(root.join("a.cpp")).unwrap();
+    fs::write(root.join("b.cpp"), weakened).unwrap();
+    let report = review(root, &args, 0);
+    assert_eq!(
+        report["comparison"]["base_coverage"]["issues"][0]["path"],
+        "b.cpp"
+    );
+    assert_eq!(
+        report["comparison"]["base_coverage"]["issues"][0]["reason"],
+        "file_byte_limit"
+    );
+    assert_eq!(report["comparison"]["counts"]["introduced"], 0);
+    assert!(report["findings"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn m3_review_checks_partial_coverage_in_both_matched_test_files() {
+    for destination in ["a.cpp", "b.cpp"] {
+        let repo = TempDir::new().unwrap();
+        let root = repo.path();
+        git(root, &["init", "--template="]);
+        let original = "#include <gtest/gtest.h>\nTEST(Api, Reads) { EXPECT_EQ(read(), 7); }\n";
+        let weakened = original.replace("EXPECT_EQ(read(), 7)", "EXPECT_TRUE(true)");
+        let conditional = "#if 1\nvoid candidate() {}\n#endif\n";
+        let args = ["--diff", "HEAD", "--only", "tests.assertion-regression"];
+        write_files(root, &[("a.cpp", original.as_bytes())]);
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-m", "base test"]);
+        if destination != "a.cpp" {
+            fs::remove_file(root.join("a.cpp")).unwrap();
+        }
+        write_files(
+            root,
+            &[
+                (destination, weakened.as_bytes()),
+                ("unrelated.cpp", conditional.as_bytes()),
+            ],
+        );
+
+        let complete = review(root, &args, 0);
+        assert_eq!(complete["comparison"]["counts"]["introduced"], 1);
+        assert_eq!(complete["coverage"]["issues"][0]["path"], "unrelated.cpp");
+        assert_eq!(complete["findings"][0]["path"], destination);
+        assert_site_bytes(&complete["findings"][0], root, b"EXPECT_TRUE(true)");
+
+        fs::write(root.join(destination), format!("{weakened}{conditional}")).unwrap();
+        let partial = review(root, &args, 0);
+        assert_eq!(partial["coverage"]["issues"][0]["path"], destination);
+        assert_eq!(
+            partial["coverage"]["issues"][0]["reason"],
+            "conditional_source"
+        );
+        assert_eq!(partial["coverage"]["skipped_files"], 0);
+        assert_eq!(partial["comparison"]["counts"]["introduced"], 0);
+        assert!(partial["findings"].as_array().unwrap().is_empty());
+
+        fs::remove_file(root.join(destination)).unwrap();
+        fs::remove_file(root.join("unrelated.cpp")).unwrap();
+        write_files(
+            root,
+            &[("a.cpp", format!("{original}{conditional}").as_bytes())],
+        );
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-m", "partially covered base test"]);
+        if destination != "a.cpp" {
+            fs::remove_file(root.join("a.cpp")).unwrap();
+        }
+        write_files(root, &[(destination, weakened.as_bytes())]);
+        let partial = review(root, &args, 0);
+        let base = &partial["comparison"]["base_coverage"];
+        assert_eq!(base["issues"][0]["path"], "a.cpp");
+        assert_eq!(base["issues"][0]["reason"], "conditional_source");
+        assert_eq!(base["skipped_files"], 0);
+        assert_eq!(partial["comparison"]["counts"]["introduced"], 0);
+        assert!(partial["findings"].as_array().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn m3_review_keeps_unpaired_waivers_uncertain_with_incomplete_base_coverage() {
+    let target = "void entry(bool flag) {\n  if (flag) { run(); } else { run(); }\n}\n";
+    let waiver = "// slopjeger-ignore-next-line[bug.branch-clone]: intentional here";
+    let waived = target.replace("  if", &format!("  {waiver}\n  if"));
+    let args = [
+        "--diff",
+        "HEAD",
+        "--only",
+        "review.new-suppression",
+        "--max-file-bytes",
+        "256",
+    ];
+    for (base, reason) in [
+        (
+            format!("// {}\n{waived}", "a".repeat(512)),
+            "file_byte_limit",
+        ),
+        (
+            format!(
+                "{}#if 1\nvoid candidate() {{}}\n#endif\n",
+                target.replace("entry", "alternative")
+            ),
+            "conditional_source",
+        ),
+    ] {
+        let repo = TempDir::new().unwrap();
+        let root = repo.path();
+        git(root, &["init", "--template="]);
+        write_files(
+            root,
+            &[
+                ("a.cpp", base.as_bytes()),
+                ("paired.cpp", target.as_bytes()),
+            ],
+        );
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-m", "base with incomplete coverage"]);
+        fs::remove_file(root.join("a.cpp")).unwrap();
+        write_files(
+            root,
+            &[
+                ("b.cpp", waived.as_bytes()),
+                ("paired.cpp", waived.as_bytes()),
+            ],
+        );
+
+        let report = review(root, &args, 0);
+        let audit = &report["comparison"];
+        assert_eq!(audit["base_coverage"]["issues"][0]["path"], "a.cpp");
+        assert_eq!(audit["base_coverage"]["issues"][0]["reason"], reason);
+        assert_eq!(audit["counts"]["introduced"], 1);
+        assert_eq!(audit["counts"]["uncertain"], 1);
+        let groups = audit["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0]["path"], "b.cpp");
+        assert_eq!(groups[0]["state"], "uncertain");
+        assert_eq!(groups[1]["path"], "paired.cpp");
+        assert_eq!(groups[1]["state"], "introduced");
+        assert_site_bytes(&groups[0]["current"][0], root, waiver.as_bytes());
+    }
+}
+
+#[test]
+fn m3_review_keeps_semantic_only_production_coverage_complete() {
+    let repo = TempDir::new().unwrap();
+    let root = repo.path();
+    git(root, &["init", "--template="]);
+    write_files(
+        root,
+        &[
+            (".slopjeger.toml", b"[scan]\ngtest_paths = [\"tests/**\"]\n"),
+            (
+                "main.cpp",
+                b"#if 1\n[[nodiscard]] int read();\nvoid use() { read(); }\n#endif\n",
+            ),
+            (
+                "tests/suite.cpp",
+                b"TEST(Api, Reads) { EXPECT_TRUE(read()); }\n",
+            ),
+        ],
+    );
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "base"]);
+    let now = b"TEST(Api, Reads) { EXPECT_TRUE(true); }\n";
+    write_files(root, &[("tests/suite.cpp", now)]);
+    let report = review(
+        root,
+        &[
+            "--diff",
+            "HEAD",
+            "--strict-coverage",
+            "--only",
+            "tests.assertion-regression,errors.ignored-result",
+        ],
+        0,
+    );
+    assert_eq!(report["coverage"]["complete"], true);
+    assert_eq!(report["coverage"]["stages"]["preprocessing"], 2);
+    assert_eq!(report["coverage"]["stages"]["raw_parse"], 1);
+    assert_eq!(report["comparison"]["counts"]["unchanged"], 1);
+    assert_eq!(report["comparison"]["counts"]["introduced"], 1);
+    assert_eq!(report["findings"][0]["path"], "tests/suite.cpp");
+    assert_range_bytes(&report["findings"][0], now, b"EXPECT_TRUE(true)");
+}
+
+#[test]
+fn sarif_resolves_worktree_locations_from_an_explicit_scan_root() {
+    let repo = TempDir::new().unwrap();
+    let root = repo.path();
+    write_files(
+        root,
+        &[
+            ("main.cpp", b"void same_name_in_cwd() {}\n"),
+            ("nested # %/main.cpp", BRANCH.as_bytes()),
+        ],
+    );
+    let report = review_format(
+        root,
+        &["--root", "nested # %", "--only", "bug.branch-clone"],
+        0,
+        "sarif",
+    );
+    let run = &report["runs"][0];
+    let base = run["originalUriBaseIds"]["%SRCROOT%"]["uri"]
+        .as_str()
+        .unwrap();
+    assert!(
+        base.starts_with("file://") && base.ends_with("/nested%20%23%20%25/"),
+        "{base}"
+    );
+    let result = &run["results"][0];
+    let artifact =
+        |location: &serde_json::Value| location["physicalLocation"]["artifactLocation"].clone();
+    let expected = serde_json::json!({ "uri": "main.cpp", "uriBaseId": "%SRCROOT%" });
+    assert_eq!(artifact(&result["locations"][0]), expected);
+    for location in result["relatedLocations"].as_array().unwrap() {
+        assert_eq!(artifact(location), expected);
+    }
 }

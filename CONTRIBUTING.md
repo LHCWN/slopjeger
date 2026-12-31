@@ -60,6 +60,8 @@ python3 -m venv "$validation_env"
 "$validation_env/bin/python" tools/validate-report-schema.py
 ```
 
+Pass `--sarif-schema /path/to/sarif-schema-2.1.0.json` to validate the SARIF goldens against the pinned OASIS schema. The [M3 replay](docs/validation/M3.md#review-and-export-replay) includes the download command used by CI.
+
 If Rust 1.95.0 is installed, run `cargo +1.95.0 test --workspace --locked` for changes that may affect minimum-version compatibility. The [CI workflow](.github/workflows/parser.yml) also builds and runs the CLI and probes from a scratch directory with an empty PATH. The [M1a report](docs/validation/M1a.md) has a local reproduction.
 
 ## Update a frontend source copy

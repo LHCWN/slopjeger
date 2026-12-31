@@ -1,4 +1,5 @@
 mod output;
+mod sarif;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use slopjeger_core::comparison::{check_baseline, compare_git, write_baseline};
@@ -38,6 +39,7 @@ enum Format {
     #[default]
     Text,
     Json,
+    Sarif,
 }
 
 #[derive(clap::Args)]
@@ -116,22 +118,25 @@ fn run() -> io::Result<u8> {
             error.print()?;
             return Ok(0);
         }
-        Err(error) if requests_json(&args) => {
-            let mut report = Report::failed("invalid_request", error.to_string());
-            if args.get(1).is_some_and(|command| command == "conventions") {
-                report.mode = "conventions";
-            }
-            return output::report(&report, Format::Json);
-        }
         Err(error) => {
+            if let Some(format) = requested_machine_format(&args) {
+                let mut report = Report::failed("invalid_request", error.to_string());
+                if args.get(1).is_some_and(|command| command == "conventions") {
+                    report.mode = "conventions";
+                }
+                return output::report(&report, format, None);
+            }
             error.print()?;
             return Ok(2);
         }
     };
     match cli.command {
-        Command::Check(request) => output::report(&check(&request), request.format),
+        Command::Check(request) => {
+            let (report, root) = check(&request);
+            output::report(&report, request.format, root.as_deref())
+        }
         Command::Conventions(request) => {
-            let mut report = check(&Check {
+            let (mut report, root) = check(&Check {
                 root: request.root,
                 paths: request.paths,
                 format: request.format,
@@ -146,7 +151,7 @@ fn run() -> io::Result<u8> {
                 write_baseline: None,
             });
             report.mode = "conventions";
-            output::report(&report, request.format)
+            output::report(&report, request.format, root.as_deref())
         }
         Command::Rules => {
             let mut stdout = io::stdout().lock();
@@ -176,31 +181,36 @@ fn run() -> io::Result<u8> {
     }
 }
 
-fn requests_json(args: &[OsString]) -> bool {
+fn requested_machine_format(args: &[OsString]) -> Option<Format> {
     if !args.get(1).map(OsString::as_os_str).is_some_and(|command| {
         command == OsStr::new("check") || command == OsStr::new("conventions")
     }) {
-        return false;
+        return None;
     }
     let mut args = args.iter().skip(2).take_while(|arg| *arg != "--");
     while let Some(arg) = args.next() {
-        if arg == "--format=json"
-            || (arg == "--format" && args.next().is_some_and(|value| value == "json"))
-        {
-            return true;
+        let format = if arg == "--format" {
+            args.next().and_then(|value| value.to_str())
+        } else {
+            arg.to_str().and_then(|arg| arg.strip_prefix("--format="))
+        };
+        match format {
+            Some("json") => return Some(Format::Json),
+            Some("sarif") => return Some(Format::Sarif),
+            _ => {}
         }
     }
-    false
+    None
 }
 
-fn check(request: &Check) -> Report {
-    let mut report = match prepare(request) {
+fn check(request: &Check) -> (Report, Option<PathBuf>) {
+    let (mut report, root) = match prepare(request) {
         Ok((snapshot, settings)) => {
             let options = ScanOptions {
                 workers: request.workers as usize,
                 partial_selection: snapshot.is_partial_selection(),
             };
-            if let Some(revision) = &request.diff {
+            let report = if let Some(revision) = &request.diff {
                 compare_git(
                     &request.root,
                     revision,
@@ -214,9 +224,10 @@ fn check(request: &Check) -> Report {
                 write_baseline(&snapshot, &settings, options, location)
             } else {
                 scan(&snapshot, &settings, options)
-            }
+            };
+            (report, Some(snapshot.root().to_path_buf()))
         }
-        Err((code, message)) => Report::failed(code, message),
+        Err((code, message)) => (Report::failed(code, message), None),
     };
     if request.diff.is_some() {
         report.mode = "diff";
@@ -225,7 +236,7 @@ fn check(request: &Check) -> Report {
     } else if request.write_baseline.is_some() {
         report.mode = "baseline_write";
     }
-    report
+    (report, root)
 }
 
 fn prepare(request: &Check) -> Result<(FilesystemSnapshot, Settings), (&'static str, String)> {

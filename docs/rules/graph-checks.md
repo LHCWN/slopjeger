@@ -8,6 +8,10 @@ An observed include or resolved symbol dependency violates a configured directio
 
 Enable the rule with `slopjeger check . --only architecture.forbidden-dependency`. The report also includes concrete cycle witnesses for `architecture.cycle_kinds`. Candidate edges and paths with ambiguous component ownership receive coverage issues. A positional scan only emits primary findings in selected files. [Configuration](../configuration.md#project-checks) · [Project evidence](../validation/M2.md)
 
+## architecture.new-component-cycle
+
+`slopjeger check . --diff HEAD --only architecture.new-component-cycle` looks for a new directed component pair whose endpoints were outside a shared strongly connected component in every observed base projection. The finding starts with the new edge and walks back to it through verified source edges. It uses the configured `cycle_kinds` and adapters. The full project is needed to establish the base graph. A changed route inside an existing cyclic component group stays out of the history findings. Edges from incompatible translation-unit contexts cannot close a cycle together. [Project history replay](../validation/M3.md#project-history-replay)
+
 ## Dependency-graph and semantic-policy checks
 
 | ID | Stage / facts | Rule / legitimate exceptions |

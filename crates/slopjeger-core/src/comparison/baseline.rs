@@ -4,7 +4,7 @@ use super::{
 };
 use crate::config::Settings;
 use crate::diagnostic::Report;
-use crate::engine::ScanOptions;
+use crate::engine::{history_requires_diff, ScanOptions};
 use crate::rules;
 use crate::source::FilesystemSnapshot;
 use serde::{Deserialize, Serialize};
@@ -148,6 +148,10 @@ pub fn write_baseline(
     options: ScanOptions,
     location: &Path,
 ) -> Report {
+    if let Some(mut report) = history_requires_diff(settings) {
+        report.mode = "baseline_write";
+        return report;
+    }
     let (mut report, sources) = scan_recorded(snapshot, settings, options);
     report.mode = "baseline_write";
     if !report.errors.is_empty() {
@@ -163,7 +167,7 @@ pub fn write_baseline(
         return report;
     }
     let mut baseline = Baseline::for_report(snapshot, &report);
-    let visible: Vec<_> = observations(&mut report, &sources, &BTreeMap::new())
+    let visible: Vec<_> = observations(&mut report, &sources, &BTreeMap::new(), None)
         .into_iter()
         .filter(|site| !site.suppressed)
         .collect();
@@ -205,6 +209,10 @@ pub fn check_baseline(
     options: ScanOptions,
     location: &Path,
 ) -> Report {
+    if let Some(mut report) = history_requires_diff(settings) {
+        report.mode = "baseline";
+        return report;
+    }
     let baseline = match Baseline::load(location) {
         Ok(baseline) => baseline,
         Err(error) => {
@@ -237,7 +245,7 @@ pub fn check_baseline(
     let mut audit = Audit::default();
     let mut visible = Vec::new();
     for (key, current) in group(
-        observations(&mut report, &sources, &BTreeMap::new())
+        observations(&mut report, &sources, &BTreeMap::new(), None)
             .into_iter()
             .map(|site| (site.key.clone(), site)),
     ) {

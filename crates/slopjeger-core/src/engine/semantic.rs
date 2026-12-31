@@ -7,7 +7,7 @@ use crate::frontend::preprocess::{
 };
 use crate::project::{
     self,
-    policy::{Enabled, ARCHITECTURE},
+    policy::{Enabled, ARCHITECTURE, NEW_CYCLE},
 };
 use crate::rules::{self, LocalContext, LocalObservation};
 use crate::source::{display_path, Coordinates, SourceEntry};
@@ -69,7 +69,7 @@ pub(super) fn analyze(
         unit: &unit,
         lookup: &lookup,
         registry: &settings.registry,
-        test_path: settings.gtest_paths.includes(&entry.path),
+        test_path: result.test_path,
     };
     for (rule, check) in rules::catalog().iter().filter_map(|rule| {
         settings
@@ -105,6 +105,7 @@ pub(super) fn analyze(
                         message: rule.description,
                         evidence: details.evidence,
                         related_locations,
+                        base_locations: Vec::new(),
                         suggestion: rule.suggestion,
                         legitimate_if: rule.legitimate_if,
                         fingerprint: digest(identity.as_bytes()),
@@ -181,15 +182,18 @@ pub(super) fn analyze(
                             || project::policy::is_project_rule(id)
                     })
             } else {
-                id == Some(ARCHITECTURE)
+                id.is_some_and(|id| {
+                    matches!(id, ARCHITECTURE | NEW_CYCLE) && settings.active.rules.contains_key(id)
+                })
             }
         });
         if let Some(parsed) = parsed {
             if project.architecture
                 && (!in_entry
-                    || parsed
-                        .as_ref()
-                        .is_ok_and(|directive| directive.rule_id == ARCHITECTURE))
+                    || parsed.as_ref().is_ok_and(|directive| {
+                        matches!(directive.rule_id, ARCHITECTURE | NEW_CYCLE)
+                            && settings.active.rules.contains_key(directive.rule_id)
+                    }))
             {
                 result
                     .project
