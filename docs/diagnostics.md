@@ -8,6 +8,8 @@ Project analysis adds the optional `project` object. It records whether the full
 
 The two reports returned by the core Git scan each record one snapshot in `coverage.stages.git`. Plain scans record zero. Eligible historical paths the host cannot represent appear as `unsupported_git_path` skip reasons. Missing Git blobs produce source read errors and contribute no bytes when their size is unknown. Incomplete discovery produces a `source_discovery_failed` error alongside results from readable files. Localized failures also record the affected path in coverage issues with zero known bytes. [Git snapshot evidence](validation/M3.md)
 
+Checks with `--diff` or `--baseline` add an optional `comparison` object. The top-level findings show visible introduced and uncertain sites. Uncertain findings are advisory. The audit records occurrence groups, including matched and stale entries and the original range of each available site. `previous_count` counts earlier occurrences, including baseline records that have no source ranges. `excess_current` gives the number of current sites beyond the earlier count in that group. Where repeated occurrences are indistinguishable, the uncertain count includes all candidate sites. Suppressed sites remain in the audit and the suppression count uses the ordinary suppression summary. Diff reports also include the resolved commit, base coverage and any base errors. [Comparison and baseline commands](architecture/changes.md#compare-findings-and-record-a-baseline)
+
 Diagnostics must be useful both to a human and to an agent. One actionable issue should not be repeated by multiple rules. Prefer primary issue plus related evidence over N similar warnings.
 
 ```json

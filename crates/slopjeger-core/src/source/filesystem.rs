@@ -86,6 +86,16 @@ impl FilesystemSnapshot {
         !self.scopes.is_empty() && !self.scopes.contains(Path::new(""))
     }
 
+    pub(crate) fn selection(&self) -> Vec<String> {
+        if self.is_partial_selection() {
+            let mut paths: Vec<_> = self.scopes.iter().map(|path| display_path(path)).collect();
+            paths.sort_unstable();
+            paths
+        } else {
+            Vec::new()
+        }
+    }
+
     pub(super) fn root(&self) -> &Path {
         &self.root
     }

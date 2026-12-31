@@ -1,6 +1,7 @@
 mod output;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use slopjeger_core::comparison::{check_baseline, compare_git, write_baseline};
 use slopjeger_core::config::{
     Overrides, Profile, Settings, Severity, MAX_WORKERS, POLICY_FILE_BYTES,
 };
@@ -67,6 +68,15 @@ struct Check {
     /// Number of parser workers (1–32).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=MAX_WORKERS as i64))]
     workers: u32,
+    /// Compare against this Git revision and report new findings.
+    #[arg(long, conflicts_with_all = ["baseline", "write_baseline"])]
+    diff: Option<OsString>,
+    /// Apply a previously recorded baseline.
+    #[arg(long, conflicts_with = "write_baseline")]
+    baseline: Option<PathBuf>,
+    /// Explicitly write the current findings to a baseline file.
+    #[arg(long)]
+    write_baseline: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -131,6 +141,9 @@ fn run() -> io::Result<u8> {
                 strict_coverage: request.strict_coverage,
                 max_file_bytes: None,
                 workers: request.workers,
+                diff: None,
+                baseline: None,
+                write_baseline: None,
             });
             report.mode = "conventions";
             output::report(&report, request.format)
@@ -181,17 +194,38 @@ fn requests_json(args: &[OsString]) -> bool {
 }
 
 fn check(request: &Check) -> Report {
-    match prepare(request) {
-        Ok((snapshot, settings)) => scan(
-            &snapshot,
-            &settings,
-            ScanOptions {
+    let mut report = match prepare(request) {
+        Ok((snapshot, settings)) => {
+            let options = ScanOptions {
                 workers: request.workers as usize,
                 partial_selection: snapshot.is_partial_selection(),
-            },
-        ),
+            };
+            if let Some(revision) = &request.diff {
+                compare_git(
+                    &request.root,
+                    revision,
+                    &request.paths,
+                    &settings,
+                    options.workers,
+                )
+            } else if let Some(location) = &request.baseline {
+                check_baseline(&snapshot, &settings, options, location)
+            } else if let Some(location) = &request.write_baseline {
+                write_baseline(&snapshot, &settings, options, location)
+            } else {
+                scan(&snapshot, &settings, options)
+            }
+        }
         Err((code, message)) => Report::failed(code, message),
+    };
+    if request.diff.is_some() {
+        report.mode = "diff";
+    } else if request.baseline.is_some() {
+        report.mode = "baseline";
+    } else if request.write_baseline.is_some() {
+        report.mode = "baseline_write";
     }
+    report
 }
 
 fn prepare(request: &Check) -> Result<(FilesystemSnapshot, Settings), (&'static str, String)> {
@@ -220,8 +254,10 @@ fn prepare(request: &Check) -> Result<(FilesystemSnapshot, Settings), (&'static 
         },
     )
     .map_err(|error| ("invalid_configuration", error))?;
-    snapshot
-        .select(&request.paths)
-        .map_err(|error| ("invalid_selection", error.to_string()))?;
+    if request.diff.is_none() {
+        snapshot
+            .select(&request.paths)
+            .map_err(|error| ("invalid_selection", error.to_string()))?;
+    }
     Ok((snapshot, settings))
 }
