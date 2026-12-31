@@ -8,6 +8,10 @@ Enable the rule with `slopjeger check . --only design.duplicate-body`. It compar
 
 Each group yields one advisory finding with the group size and up to eight other original definition sites. Bodies with unmapped macro expansions or nested bindings fall outside the supported matching shapes. A failed callee lookup in an otherwise eligible body produces `unresolved_clone_callee` at the original call. The clone check skips standalone preprocessing for configured test paths. Production includes and other enabled checks may still require those files. Use the scan exclusions for generated files and fixtures. Results establish shared structure within the supplied scope. [Project evidence](../validation/M2.md)
 
+## design.duplicate-new-helper
+
+`slopjeger check . --diff HEAD --only design.duplicate-new-helper` applies the same normalization to the two snapshots. A new, uniquely named helper must match a body from the base revision whose original definition can still be paired in the worktree. The finding cites the original in both snapshots. Simultaneously added clones and ambiguous definitions or moves do not establish which helper came first. The rule requires project-wide production discovery and supported definitions. [Project history replay](../validation/M3.md#project-history-replay)
+
 ## Exact normalized clone detection
 
 Start with exact normalized function-body clones (Type I/limited Type II), not semantic equivalence or expensive near-clone detection.

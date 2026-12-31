@@ -9,9 +9,12 @@ const MIN_STATEMENTS: usize = 3;
 const MIN_TOKENS: usize = 16;
 const MAX_WITNESSES: usize = 8;
 
+#[derive(Debug)]
 pub(super) struct Body {
     pub site: Location,
-    bytes: Vec<u8>,
+    pub bytes: Vec<u8>,
+    pub name: String,
+    pub stable: bool,
 }
 
 pub(super) fn normalize<'tree>(
@@ -160,6 +163,8 @@ pub(super) fn normalize<'tree>(
         None => Ok(Body {
             site,
             bytes: tokens,
+            name: signature.name.clone(),
+            stable: false,
         }),
     })
 }
@@ -225,6 +230,8 @@ mod tests {
                 role: None,
             },
             bytes: bytes.to_vec(),
+            name: String::new(),
+            stable: false,
         };
         let bodies = [
             body("a.cpp", b"one"),

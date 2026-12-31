@@ -34,11 +34,14 @@ pub(super) fn carrier(signature: &Signature, settings: &Settings) -> Option<Carr
     }
 }
 
+#[derive(Debug)]
 pub(super) struct Operation {
     pub name: String,
     pub path: PathBuf,
     pub carrier: Option<Carrier>,
     pub site: Location,
+    pub parameters: Option<Vec<String>>,
+    pub stable: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -51,8 +54,8 @@ pub struct Cohort {
     pub complete: bool,
 }
 
-pub(super) fn analyze(
-    operations: impl Iterator<Item = Operation>,
+pub(super) fn analyze<'a>(
+    operations: impl Iterator<Item = &'a Operation>,
     settings: &Settings,
     family_complete: &[bool],
     report: &mut ProjectReport,
@@ -60,10 +63,7 @@ pub(super) fn analyze(
 ) {
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for operation in operations {
-        groups
-            .entry(operation.name.clone())
-            .or_default()
-            .push(operation);
+        groups.entry(&operation.name).or_default().push(operation);
     }
     let policy = &settings.active.errors;
     for ((family, paths), &complete) in policy
@@ -85,11 +85,11 @@ pub(super) fn analyze(
             eligible += 1;
             if let Some(carrier) = operation.carrier.filter(|_| group.next().is_none()) {
                 *counts.entry(carrier).or_insert(0) += 1;
-                members.push((operation, carrier));
+                members.push((*operation, carrier));
             }
         }
         let known = members.len();
-        if complete && eligible > 1 {
+        if complete && eligible > 1 && settings.active.rules.contains_key(CONVENTIONS) {
             let peers = eligible - 1;
             let known_peers = known.saturating_sub(1);
             if known_peers >= policy.min_peer_functions

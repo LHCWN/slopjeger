@@ -44,11 +44,17 @@ pub struct Cycle {
     pub context: Option<String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Arc {
     from: usize,
     to: usize,
     edge: usize,
+}
+
+#[derive(Debug)]
+pub(super) struct Projection {
+    arcs: Vec<Arc>,
+    context: Option<String>,
 }
 
 pub(super) fn analyze(
@@ -174,7 +180,8 @@ pub(super) fn analyze(
             }
             _ => continue,
         };
-        if selected.contains(&edge.site.path)
+        if settings.active.rules.contains_key(ARCHITECTURE)
+            && selected.contains(&edge.site.path)
             && policy.forbidden_edges.iter().any(|denied| {
                 component_ids[denied.from.as_str()] == from
                     && component_ids[denied.to.as_str()] == to
@@ -248,15 +255,39 @@ pub(super) fn analyze(
         }
     }
     let nodes = policy.components.len();
-    let mut cycles: BTreeMap<_, _> = witnesses(nodes, unconditional.into_iter())
-        .into_iter()
-        .map(|cycle| (cycle, None))
-        .collect();
-    for (entry, (_, arcs)) in contextual.into_iter().filter(|(_, (needed, _))| *needed) {
-        for cycle in witnesses(nodes, arcs.into_iter()) {
+    let projections = std::iter::once(Projection {
+        arcs: unconditional,
+        context: None,
+    })
+    .chain(
+        contextual
+            .into_iter()
+            .filter_map(|(entry, (needed, arcs))| {
+                needed.then(|| Projection {
+                    arcs,
+                    context: Some(entry.to_owned()),
+                })
+            }),
+    );
+    let mut cycles = BTreeMap::new();
+    for projection in projections {
+        let (outgoing, groups, minima) = projection.graph(nodes);
+        for cycle in witnesses(
+            &outgoing,
+            &groups,
+            minima.into_iter().filter_map(|minimum| {
+                outgoing[minimum]
+                    .iter()
+                    .copied()
+                    .find(|arc| groups[arc.to] == groups[minimum])
+            }),
+        ) {
             cycles
                 .entry(cycle)
-                .or_insert_with(|| Some(entry.to_owned()));
+                .or_insert_with(|| projection.context.clone());
+        }
+        if settings.active.rules.contains_key(super::policy::NEW_CYCLE) {
+            report.history.projections.push(projection);
         }
     }
     for ((components, edges), context) in cycles {
@@ -271,15 +302,22 @@ pub(super) fn analyze(
     }
 }
 
-// Each SCC contributes a deterministic source-backed cycle. Both DFS passes
-// use explicit stacks so long chains do not consume the call stack.
-fn witnesses(nodes: usize, arcs: impl Iterator<Item = Arc>) -> BTreeSet<(Vec<usize>, Vec<usize>)> {
-    let mut outgoing = vec![Vec::new(); nodes];
-    let mut incoming = vec![Vec::new(); nodes];
-    for arc in arcs {
-        outgoing[arc.from].push(arc);
-        incoming[arc.to].push(arc.from);
+impl Projection {
+    fn graph(&self, nodes: usize) -> (Vec<Vec<Arc>>, Vec<usize>, Vec<usize>) {
+        let mut outgoing = vec![Vec::new(); nodes];
+        let mut incoming = vec![Vec::new(); nodes];
+        for &arc in &self.arcs {
+            outgoing[arc.from].push(arc);
+            incoming[arc.to].push(arc.from);
+        }
+        let (groups, minima) = components(&outgoing, &incoming);
+        (outgoing, groups, minima)
     }
+}
+
+// Both DFS passes use explicit stacks so long chains do not consume the call stack.
+fn components(outgoing: &[Vec<Arc>], incoming: &[Vec<usize>]) -> (Vec<usize>, Vec<usize>) {
+    let nodes = outgoing.len();
     let mut seen = vec![false; nodes];
     let mut order = Vec::with_capacity(nodes);
     for first in 0..nodes {
@@ -301,8 +339,7 @@ fn witnesses(nodes: usize, arcs: impl Iterator<Item = Arc>) -> BTreeSet<(Vec<usi
         }
     }
     let mut groups = vec![usize::MAX; nodes];
-    let mut cycles = BTreeSet::new();
-    let mut predecessor = vec![None::<Arc>; nodes];
+    let mut minima = Vec::new();
     for first in order.into_iter().rev() {
         if groups[first] != usize::MAX {
             continue;
@@ -319,13 +356,24 @@ fn witnesses(nodes: usize, arcs: impl Iterator<Item = Arc>) -> BTreeSet<(Vec<usi
                 }
             }
         }
-        let Some(initial) = outgoing[minimum].iter().find(|arc| groups[arc.to] == first) else {
-            continue;
-        };
+        minima.push(minimum);
+    }
+    (groups, minima)
+}
+
+fn witnesses(
+    outgoing: &[Vec<Arc>],
+    groups: &[usize],
+    initial_arcs: impl Iterator<Item = Arc>,
+) -> BTreeSet<(Vec<usize>, Vec<usize>)> {
+    let mut cycles = BTreeSet::new();
+    let mut predecessor = vec![None::<Arc>; outgoing.len()];
+    for initial in initial_arcs {
+        let first = groups[initial.from];
         let mut queue = VecDeque::from([initial.to]);
-        predecessor[initial.to] = Some(*initial);
+        predecessor[initial.to] = Some(initial);
         while let Some(node) = queue.pop_front() {
-            if node == minimum {
+            if node == initial.from {
                 break;
             }
             for &arc in &outgoing[node] {
@@ -336,13 +384,13 @@ fn witnesses(nodes: usize, arcs: impl Iterator<Item = Arc>) -> BTreeSet<(Vec<usi
             }
         }
         let mut steps = Vec::new();
-        let mut components = vec![minimum];
-        let mut node = minimum;
+        let mut components = vec![initial.from];
+        let mut node = initial.from;
         loop {
             let arc = predecessor[node].expect("SCC contains a return path");
             steps.push(arc.edge);
             components.push(arc.from);
-            if arc.from == minimum {
+            if arc.from == initial.from {
                 break;
             }
             node = arc.from;
@@ -352,4 +400,115 @@ fn witnesses(nodes: usize, arcs: impl Iterator<Item = Arc>) -> BTreeSet<(Vec<usi
         cycles.insert((components, steps));
     }
     cycles
+}
+
+pub(super) fn new_cycles(
+    base: &ProjectReport,
+    current: &ProjectReport,
+    settings: &Settings,
+    covered: impl Fn(&str) -> bool,
+    selected: impl Fn(&str) -> bool,
+) -> Vec<(crate::diagnostic::Finding, BTreeSet<String>)> {
+    use super::policy::NEW_CYCLE;
+
+    if base.history.projections.is_empty() {
+        return Vec::new();
+    }
+    let policy = &settings.active.architecture;
+    let nodes = policy.components.len();
+    let old_pairs: BTreeSet<_> = base
+        .history
+        .projections
+        .iter()
+        .flat_map(|projection| projection.arcs.iter().map(|arc| (arc.from, arc.to)))
+        .collect();
+    let old_groups: BTreeSet<_> = base
+        .history
+        .projections
+        .iter()
+        .filter(|projection| !projection.arcs.is_empty())
+        .map(|projection| projection.graph(nodes).1)
+        .collect();
+    let mut cycles = BTreeMap::<_, BTreeSet<_>>::new();
+    for projection in &current.history.projections {
+        if projection
+            .context
+            .as_deref()
+            .is_some_and(|path| !covered(path))
+        {
+            continue;
+        }
+        let projection = Projection {
+            arcs: projection
+                .arcs
+                .iter()
+                .copied()
+                .filter(|arc| {
+                    let edge = &current.edges[arc.edge];
+                    covered(&edge.observed.site.path)
+                        && edge.observed.origin.iter().all(|site| covered(&site.path))
+                        && edge
+                            .definition
+                            .as_ref()
+                            .or(edge.observed.selected_declaration.as_ref())
+                            .is_none_or(|site| covered(&site.path))
+                        && edge.observed.target_path.as_deref().is_none_or(&covered)
+                })
+                .collect(),
+            context: projection.context.clone(),
+        };
+        let (outgoing, groups, _) = projection.graph(nodes);
+        let mut closing = BTreeMap::new();
+        for &arc in &projection.arcs {
+            if groups[arc.from] == groups[arc.to]
+                && selected(&current.edges[arc.edge].observed.site.path)
+                && !old_pairs.contains(&(arc.from, arc.to))
+                && !old_groups
+                    .iter()
+                    .any(|old| old[arc.from] != usize::MAX && old[arc.from] == old[arc.to])
+            {
+                closing.entry(groups[arc.from]).or_insert(arc);
+            }
+        }
+        for (components, edges) in witnesses(&outgoing, &groups, closing.into_values()) {
+            cycles
+                .entry((components, edges))
+                .or_default()
+                .insert(projection.context.clone());
+        }
+    }
+    cycles
+        .into_iter()
+        .map(|((components, edges), contexts)| {
+            let primary = &current.edges[edges[0]].observed;
+            let names = components
+                .iter()
+                .map(|&node| policy.components[node].name.as_str())
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            let mut evidence = vec![format!("Component cycle: {names}")];
+            if let Some(Some(entry)) = contexts.first() {
+                evidence.push(format!("Edges observed together in {entry}."));
+            }
+            let mut related = primary.origin.clone();
+            for &index in &edges[1..] {
+                let edge = &current.edges[index].observed;
+                related.push(role(&edge.site, "cycle_edge"));
+                related.extend(edge.origin.clone());
+            }
+            let finding = finding(
+                NEW_CYCLE,
+                &primary.site,
+                &format!("{names}:{edges:?}"),
+                evidence,
+                related,
+                "high",
+            );
+            let entries = contexts
+                .into_iter()
+                .map(|entry| entry.unwrap_or_else(|| finding.path.clone()))
+                .collect();
+            (finding, entries)
+        })
+        .collect()
 }

@@ -4,7 +4,15 @@ mod lossy_conversion;
 mod result_use;
 mod syntax;
 
-pub(crate) use syntax::gtest_name;
+pub(crate) use syntax::{gtest_assertion, gtest_candidate, gtest_context, gtest_test, Assertion};
+
+pub(crate) const ASSERTION_REGRESSION: &str = "tests.assertion-regression";
+pub(crate) const NEW_SUPPRESSION: &str = "review.new-suppression";
+
+pub(crate) fn requires_diff(id: &str) -> bool {
+    crate::project::policy::is_history_rule(id)
+        || matches!(id, ASSERTION_REGRESSION | NEW_SUPPRESSION)
+}
 
 use crate::config::Severity;
 pub(crate) use crate::frontend::descendants;
@@ -39,12 +47,40 @@ pub(crate) struct SyntaxRule {
 pub(crate) struct Syntax<'a> {
     pub text: &'a str,
     pub gtest_from: Option<usize>,
-    pub gtest_overrides: &'a [&'a str],
+    pub gtest_overrides: Vec<&'a str>,
 }
 
 pub(crate) use local::{Context as LocalContext, Observation as LocalObservation};
 
 static RULES: &[Rule] = &[
+    Rule {
+        id: ASSERTION_REGRESSION,
+        version: 1,
+        title: "GoogleTest assertion weakened",
+        description: "A matched test lost a supported check that was present in the base revision.",
+        evidence: &["The test and its prior assertion are identifiable in the Git comparison."],
+        suggestion: "Review whether the test still checks the intended behavior.",
+        legitimate_if: "The behavior is intentionally no longer part of this test's contract.",
+        severity: Severity::Warning,
+        gate_eligible: false,
+        minimal: false,
+        syntax: None,
+        local: None,
+    },
+    Rule {
+        id: NEW_SUPPRESSION,
+        version: 1,
+        title: "New or retargeted inline suppression",
+        description: "An inline suppression was added or retargeted since the base revision.",
+        evidence: &["The current source contains a registered next-line suppression directive."],
+        suggestion: "Review the scope and reason for this exception.",
+        legitimate_if: "The directive documents an intentional exception or an inaccurate diagnostic.",
+        severity: Severity::Warning,
+        gate_eligible: false,
+        minimal: false,
+        syntax: None,
+        local: None,
+    },
     Rule {
         id: "bug.branch-clone",
         version: 1,
@@ -222,6 +258,48 @@ static RULES: &[Rule] = &[
         evidence: &[],
         suggestion: "Review whether the operation should follow its peer convention.",
         legitimate_if: "This operation deliberately uses a different caller-facing contract.",
+        severity: Severity::Warning,
+        gate_eligible: false,
+        minimal: false,
+        syntax: None,
+        local: None,
+    },
+    Rule {
+        id: crate::project::policy::STRATEGY_DRIFT,
+        version: 1,
+        title: "Error strategy drifts from base peers",
+        description: "This operation changes or adds a result carrier that differs from its base peers.",
+        evidence: &["The base revision establishes the convention independently of the proposed changes."],
+        suggestion: "Review the result contract with the owners of the operation family.",
+        legitimate_if: "The family supports multiple contracts or is deliberately migrating.",
+        severity: Severity::Warning,
+        gate_eligible: false,
+        minimal: false,
+        syntax: None,
+        local: None,
+    },
+    Rule {
+        id: crate::project::policy::NEW_CYCLE,
+        version: 1,
+        title: "New component cycle",
+        description: "This dependency closes a component cycle absent from the base projection.",
+        evidence: &["Resolved source edges form a cycle in one compatible projection."],
+        suggestion: "Review the direction of this dependency and any available adapters.",
+        legitimate_if: "The components are intentionally allowed to depend on each other.",
+        severity: Severity::Warning,
+        gate_eligible: false,
+        minimal: false,
+        syntax: None,
+        local: None,
+    },
+    Rule {
+        id: crate::project::policy::NEW_HELPER,
+        version: 1,
+        title: "New helper duplicates an existing body",
+        description: "This new helper has the same normalized body as a definition in the base revision.",
+        evidence: &["An identifiable original has the same normalized body on both sides."],
+        suggestion: "Review whether the new helper can reuse the existing implementation.",
+        legitimate_if: "These helpers deliberately preserve separate contracts or ownership.",
         severity: Severity::Warning,
         gate_eligible: false,
         minimal: false,

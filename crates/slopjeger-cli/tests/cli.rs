@@ -406,13 +406,18 @@ fn rules_and_explain_use_the_same_catalog() {
     let cmd = cli(root.path(), &["rules"]);
     assert!(cmd.status.success());
     let list = String::from_utf8(cmd.stdout).unwrap();
-    assert_eq!(list.lines().count(), 13);
+    assert_eq!(list.lines().count(), 18);
     let ids: Vec<_> = list
         .lines()
         .map(|line| line.split_once('\t').unwrap().0)
         .collect();
     assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
     assert!(ids.contains(&"design.duplicate-body"));
+    assert!(ids.contains(&"architecture.new-component-cycle"));
+    assert!(ids.contains(&"design.duplicate-new-helper"));
+    assert!(ids.contains(&"errors.strategy-drift"));
+    assert!(ids.contains(&"tests.assertion-regression"));
+    assert!(ids.contains(&"review.new-suppression"));
     assert!(ids.contains(&"errors.placeholder-success"));
     for id in ids {
         let detail = cli(root.path(), &["explain", id]);

@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tree_sitter::{Node, Tree};
 
@@ -23,7 +23,7 @@ pub(super) fn fingerprint(fields: impl IntoIterator<Item = impl AsRef<[u8]>>) ->
 /// Retain a single version of the bytes actually read for each path.
 pub(super) struct Recording<'a> {
     snapshot: &'a dyn Snapshot,
-    selected: Mutex<BTreeSet<String>>,
+    selected: Mutex<BTreeMap<String, PathBuf>>,
     paths: Mutex<BTreeSet<String>>,
     bytes: Mutex<BTreeMap<String, Arc<[u8]>>>,
 }
@@ -41,10 +41,10 @@ impl<'a> Recording<'a> {
     pub(super) fn finish(self) -> Sources {
         let selected = self.selected.into_inner().unwrap();
         let mut known = self.paths.into_inner().unwrap();
-        known.extend(selected.iter().cloned());
+        known.extend(selected.keys().cloned());
         Sources {
             known,
-            selected,
+            selected: selected.keys().cloned().collect(),
             files: self
                 .bytes
                 .into_inner()
@@ -52,11 +52,13 @@ impl<'a> Recording<'a> {
                 .into_iter()
                 .filter(|(_, bytes)| std::str::from_utf8(bytes).is_ok())
                 .map(|(path, bytes)| {
+                    let selected_path = selected.get(&path).cloned();
                     (
                         path,
                         Source {
                             bytes,
                             parsed: OnceCell::new(),
+                            selected_path,
                         },
                     )
                 })
@@ -72,7 +74,7 @@ impl Snapshot for Recording<'_> {
             inventory
                 .files
                 .iter()
-                .map(|entry| display_path(&entry.path)),
+                .map(|entry| (display_path(&entry.path), entry.path.clone())),
         );
         Ok(inventory)
     }
@@ -123,6 +125,7 @@ pub(super) struct Sources {
 pub(super) struct Source {
     bytes: Arc<[u8]>,
     parsed: OnceCell<Option<Parsed>>,
+    pub(super) selected_path: Option<PathBuf>,
 }
 
 struct Parsed {
@@ -202,6 +205,54 @@ impl Parsed {
 }
 
 impl Source {
+    pub(super) fn text(&self) -> &str {
+        std::str::from_utf8(&self.bytes).expect("recorded UTF-8 source")
+    }
+
+    pub(super) fn root(&self) -> Option<Node<'_>> {
+        Some(self.parsed()?.tree.root_node())
+    }
+
+    pub(super) fn next_line(&self, byte: usize) -> Range<usize> {
+        let after = &self.bytes[byte..];
+        let Some(newline) = after.iter().position(|&byte| byte == b'\n') else {
+            return self.bytes.len()..self.bytes.len();
+        };
+        let start = byte + newline + 1;
+        let end = self.bytes[start..]
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(self.bytes.len(), |offset| start + offset);
+        start..end
+    }
+
+    pub(super) fn target_tokens(&self, line: Range<usize>) -> Vec<&[u8]> {
+        let Some(first) = self.token_range(&line).first().cloned() else {
+            return Vec::new();
+        };
+        // A wrapped statement keeps the same first token and syntax extent.
+        let target = std::iter::successors(self.node(first.clone()), Node::parent)
+            .take_while(|node| node.start_byte() == first.start && !node.has_error())
+            .last()
+            .map_or(first, |node| {
+                scope_prefix(node).unwrap_or_else(|| node.byte_range())
+            });
+        self.tokens(target)
+    }
+
+    pub(super) fn token_index(&self, byte: usize) -> Option<usize> {
+        Some(
+            self.parsed()?
+                .tokens
+                .partition_point(|token| token.end <= byte),
+        )
+    }
+
+    pub(super) fn same_tokens(&self, other: &Self) -> bool {
+        self.parsed().is_some()
+            && other.parsed().is_some()
+            && self.tokens(0..self.bytes.len()) == other.tokens(0..other.bytes.len())
+    }
     fn parsed(&self) -> Option<&Parsed> {
         self.parsed
             .get_or_init(|| Parsed::new(&self.bytes))
@@ -509,6 +560,7 @@ mod tests {
         let source = Source {
             bytes: Arc::from(&b"int value;"[..]),
             parsed: OnceCell::new(),
+            selected_path: None,
         };
         let anchor = source.anchor(5..5);
         assert!(source.tokens(5..5).is_empty());

@@ -74,7 +74,7 @@ An exact function model includes the name, all parameter types and the result ty
 
 ## Project checks
 
-Enable project checks with `--only` or a per-rule policy. The default profiles keep these checks disabled. All three project rules produce advisory findings.
+Enable project checks with `--only` or a per-rule policy. The default profiles keep these checks disabled. Project rules produce advisory findings. `errors.strategy-drift`, `architecture.new-component-cycle` and `design.duplicate-new-helper` require `--diff <revision>` and a project-wide selection for findings. A scope-limited request with `--strict-coverage` exits 2.
 
 ```toml
 [rules."architecture.forbidden-dependency"]

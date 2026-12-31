@@ -96,7 +96,8 @@ impl FilesystemSnapshot {
         }
     }
 
-    pub(super) fn root(&self) -> &Path {
+    /// Canonical absolute root used by the snapshot.
+    pub fn root(&self) -> &Path {
         &self.root
     }
 

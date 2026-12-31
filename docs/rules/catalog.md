@@ -32,7 +32,7 @@ Priority P0 is the release foundation, P1 is a candidate after the foundation an
 | errors.mixed-domain-channels | P0/L | [error checks and convention drift](error-checks.md), initially advisory. |
 | errors.ignored-result | P0/L | [error checks and convention drift](error-checks.md), known API/annotation/model. |
 | errors.inconsistent-strategy | P1/P | Component-level policy/inference ([error checks and convention drift](error-checks.md)), advisory unless explicit supported policy. |
-| errors.strategy-drift | P1/P/D | Historical contract drift ([error checks and convention drift](error-checks.md)). |
+| errors.strategy-drift | P1/P/D | [A changed or added carrier that differs from the base cohort](error-checks.md#history-aware-convention-drift). |
 
 ## Simplification and modernization
 
@@ -55,7 +55,7 @@ Priority P0 is the release foundation, P1 is a candidate after the foundation an
 | design.identity-helper | P1/L | Function returns its input unchanged; exclude forwarding/conversion hooks, extension points and externally visible stable APIs. |
 | design.trivial-forwarder | P1/L/P | Single direct call forwarding parameters, no other visible behavior. A facade, adapter, ABI boundary or customization point is valid. |
 | design.duplicate-body | P1/P | Exact normalized structural clones above minimum size, verified on collision. See [structural comparison and false completeness](clones.md). |
-| design.duplicate-new-helper | P1/P/D | Newly introduced helper duplicates pre-existing implementation; attach actual original code location. |
+| design.duplicate-new-helper | P1/P/D | [New helper with a verified matching body in the base revision](clones.md#designduplicate-new-helper). |
 | design.unused-private-helper | P1/P/G | Candidate from resolved symbol-reference/dependency graph only under sufficient visible scope; exclude registration, callbacks, uncertain templates/macros/indirect references. Advisory unless scope is established closed. |
 | design.redundant-factory / single-implementation-interface / single-purpose-template | P2/P | Architecture reviews only, explicitly exclude extension, ABI, injection, test-double and external use cases. |
 
@@ -66,14 +66,14 @@ Priority P0 is the release foundation, P1 is a candidate after the foundation an
 | tests.trivial-assertion | P0/S | Recognized test assertion with literal true or tautological constant comparison. No claim about test coverage from one assertion. |
 | tests.self-comparison | P1/L | Recognized assertion compares same stable builtin binding; exclude NaN-sensitive values and custom equality. |
 | tests.no-known-assertion | P1/L | Review test with no visible assertion or modeled verifier. Exclude valid smoke/no-crash tests and unresolved helper/framework calls. |
-| tests.assertion-regression | P1/D | New literal true replaces a nontrivial assertion or all modeled assertions removed from matched test; review, not proof of incorrect change. |
+| tests.assertion-regression | P1/D | [A literal true replacement or pure removal of modeled assertions from a matched GoogleTest](../architecture/changes.md#test-and-suppression-review). |
 | tests.exception-swallowed / sleep-based-sync | P2/L | Narrow framework patterns with safeguards, no universal test-style gate. |
 
 ## Review policy
 
 | ID | Priority / facts | Behavior and limits |
 | --- | --- | --- |
-| review.new-suppression | P1/D | Newly added in-source lint suppression or weakening of own configured gate; report evidence and ask for rationale. No blanket prohibition. |
+| review.new-suppression | P1/D | [An added or retargeted inline suppression in a Git comparison](../architecture/changes.md#test-and-suppression-review). |
 
 Compare applicable checks with equivalent clang-tidy rules using explicit supported cases. Record narrower applicability and evidence in the comparison results. [Comparator plan](../validation/comparison.md)
 

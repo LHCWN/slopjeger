@@ -4,7 +4,7 @@ pub use crate::project::{
 };
 use crate::source::{Excluded, SourceRange};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Serialize)]
 pub struct Report {
@@ -32,6 +32,8 @@ pub struct Report {
             std::collections::BTreeSet<String>,
         ),
     >,
+    #[serde(skip)]
+    pub(crate) cycle_suppression_contexts: BTreeMap<(String, usize), BTreeSet<String>>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -68,6 +70,9 @@ pub struct CoverageIssue {
     pub bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<Location>,
+    /// Policy membership computed from the native or raw Git path.
+    #[serde(skip)]
+    pub(crate) test_path: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -82,6 +87,9 @@ pub struct Finding {
     pub message: &'static str,
     pub evidence: Vec<String>,
     pub related_locations: Vec<Location>,
+    /// Evidence in the commit identified by the comparison's base revision.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub base_locations: Vec<Location>,
     pub suggestion: &'static str,
     pub legitimate_if: &'static str,
     pub fingerprint: String,
@@ -142,6 +150,7 @@ impl Default for Report {
             comparison: None,
             waived: None,
             dependencies: BTreeMap::new(),
+            cycle_suppression_contexts: BTreeMap::new(),
         }
     }
 }
@@ -229,6 +238,7 @@ mod tests {
                 message: "synthetic finding",
                 evidence: vec!["explicit synthetic evidence".into()],
                 related_locations: vec![],
+                base_locations: vec![],
                 suggestion: "resolve the synthetic finding",
                 legitimate_if: "used in a test",
                 fingerprint: "0".repeat(64),

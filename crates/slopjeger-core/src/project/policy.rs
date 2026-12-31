@@ -8,9 +8,16 @@ use std::path::Path;
 pub(crate) const ARCHITECTURE: &str = "architecture.forbidden-dependency";
 pub(crate) const CLONES: &str = "design.duplicate-body";
 pub(crate) const CONVENTIONS: &str = "errors.inconsistent-strategy";
+pub(crate) const STRATEGY_DRIFT: &str = "errors.strategy-drift";
+pub(crate) const NEW_CYCLE: &str = "architecture.new-component-cycle";
+pub(crate) const NEW_HELPER: &str = "design.duplicate-new-helper";
+
+pub(crate) fn is_history_rule(id: &str) -> bool {
+    matches!(id, STRATEGY_DRIFT | NEW_CYCLE | NEW_HELPER)
+}
 
 pub(crate) fn is_project_rule(id: &str) -> bool {
-    matches!(id, ARCHITECTURE | CLONES | CONVENTIONS)
+    matches!(id, ARCHITECTURE | CLONES | CONVENTIONS) || is_history_rule(id)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -203,15 +210,26 @@ pub(crate) struct Enabled {
     pub architecture: bool,
     pub clones: bool,
     pub conventions: bool,
+    pub new_helper: bool,
+    pub strategy_drift: bool,
 }
 
 impl Enabled {
     pub fn new(settings: &Settings) -> Self {
         let rules = &settings.active.rules;
+        let architecture = &settings.active.architecture;
+        let new_cycle = rules.contains_key(NEW_CYCLE)
+            && architecture.components.len() > 1
+            && !architecture.cycle_kinds.is_empty();
+        let new_helper = rules.contains_key(NEW_HELPER);
+        let strategy_drift = rules.contains_key(STRATEGY_DRIFT) && !settings.families.is_empty();
         Self {
-            architecture: rules.contains_key(ARCHITECTURE),
-            clones: rules.contains_key(CLONES),
-            conventions: rules.contains_key(CONVENTIONS) && !settings.families.is_empty(),
+            architecture: rules.contains_key(ARCHITECTURE) || new_cycle,
+            clones: rules.contains_key(CLONES) || new_helper,
+            conventions: (rules.contains_key(CONVENTIONS) && !settings.families.is_empty())
+                || strategy_drift,
+            new_helper,
+            strategy_drift,
         }
     }
 
@@ -226,6 +244,8 @@ impl Enabled {
         Self {
             conventions,
             clones: self.clones && production,
+            new_helper: self.new_helper && production,
+            strategy_drift: self.strategy_drift && conventions,
             ..self
         }
     }

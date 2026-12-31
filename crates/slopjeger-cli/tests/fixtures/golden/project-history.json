@@ -1,0 +1,197 @@
+{
+  "active_config": {
+    "cpp_standard": "unknown",
+    "exclude": [],
+    "extensions": [
+      "c",
+      "cc",
+      "cpp",
+      "cxx",
+      "h",
+      "hh",
+      "hpp",
+      "hxx",
+      "inl",
+      "ipp",
+      "tpp"
+    ],
+    "fail_on": "warning",
+    "gtest_paths": [],
+    "max_file_bytes": 4000000,
+    "profile": "default",
+    "rules": {
+      "design.duplicate-new-helper": {
+        "blocking": false
+      }
+    },
+    "strict_coverage": false
+  },
+  "comparison": {
+    "base_coverage": {
+      "analyzed_bytes": 79,
+      "analyzed_files": 1,
+      "complete": true,
+      "eligible_bytes": 79,
+      "eligible_files": 1,
+      "empty_scope": false,
+      "excluded": [],
+      "excluded_files_or_directories": 0,
+      "issues": [],
+      "partial_bytes": 0,
+      "partial_files": 0,
+      "scope": "project",
+      "skipped_bytes": 0,
+      "skipped_files": 0,
+      "stages": {
+        "git": 1,
+        "preprocessing": 1,
+        "project_index": 1,
+        "raw_parse": 0
+      }
+    },
+    "base_revision": "0000000000000000000000000000000000000000",
+    "counts": {
+      "baselined": 0,
+      "introduced": 1,
+      "resolved": 0,
+      "stale": 0,
+      "suppressed": 0,
+      "uncertain": 0,
+      "unchanged": 0
+    },
+    "groups": [
+      {
+        "current": [
+          {
+            "fingerprint": "2fc231a850e791a1b9f3ee20eaa0085f65e0aa2b22401a9038ea7c3515f3f2fd",
+            "path": "clone.cpp",
+            "range": {
+              "end": {
+                "column": 24,
+                "line": 1
+              },
+              "end_byte": 23,
+              "start": {
+                "column": 1,
+                "line": 1
+              },
+              "start_byte": 0
+            },
+            "suppressed": false
+          }
+        ],
+        "excess_current": 1,
+        "identity": "269f88dcd98b82bf91eefd846bd5af046eed9a7befda427eb1d6ad590c4fab37",
+        "path": "clone.cpp",
+        "previous": [],
+        "previous_count": 0,
+        "rule_id": "design.duplicate-new-helper",
+        "state": "introduced"
+      }
+    ]
+  },
+  "config_digest": "1493c193239c5d562c5c0086d0342af83649fcc230f406894941ebdd3580b6c3",
+  "coverage": {
+    "analyzed_bytes": 336,
+    "analyzed_files": 4,
+    "complete": true,
+    "eligible_bytes": 336,
+    "eligible_files": 4,
+    "empty_scope": false,
+    "excluded": [],
+    "excluded_files_or_directories": 0,
+    "issues": [],
+    "partial_bytes": 0,
+    "partial_files": 0,
+    "scope": "project",
+    "skipped_bytes": 0,
+    "skipped_files": 0,
+    "stages": {
+      "git": 1,
+      "preprocessing": 4,
+      "project_index": 4,
+      "raw_parse": 0
+    }
+  },
+  "errors": [],
+  "findings": [
+    {
+      "base_locations": [
+        {
+          "path": "original.cpp",
+          "range": {
+            "end": {
+              "column": 27,
+              "line": 1
+            },
+            "end_byte": 26,
+            "start": {
+              "column": 1,
+              "line": 1
+            },
+            "start_byte": 0
+          },
+          "role": "original_helper"
+        }
+      ],
+      "blocking": false,
+      "confidence": "high",
+      "evidence": [
+        "The normalized body matches original in the base and worktree."
+      ],
+      "fingerprint": "2fc231a850e791a1b9f3ee20eaa0085f65e0aa2b22401a9038ea7c3515f3f2fd",
+      "legitimate_if": "These helpers deliberately preserve separate contracts or ownership.",
+      "message": "This new helper has the same normalized body as a definition in the base revision.",
+      "path": "clone.cpp",
+      "range": {
+        "end": {
+          "column": 24,
+          "line": 1
+        },
+        "end_byte": 23,
+        "start": {
+          "column": 1,
+          "line": 1
+        },
+        "start_byte": 0
+      },
+      "related_locations": [
+        {
+          "path": "original.cpp",
+          "range": {
+            "end": {
+              "column": 27,
+              "line": 2
+            },
+            "end_byte": 49,
+            "start": {
+              "column": 1,
+              "line": 2
+            },
+            "start_byte": 23
+          },
+          "role": "clone_member"
+        }
+      ],
+      "rule_id": "design.duplicate-new-helper",
+      "rule_version": 1,
+      "severity": "warning",
+      "suggestion": "Review whether the new helper can reuse the existing implementation."
+    }
+  ],
+  "mode": "diff",
+  "project": {
+    "complete": true
+  },
+  "schema_version": 1,
+  "summary": {
+    "blocking_findings": 0,
+    "exit_code": 0,
+    "findings": 1,
+    "skip_reasons": {},
+    "stale_suppressions": 0,
+    "suppressed_findings": 0
+  },
+  "suppressions": [],
+  "tool_version": "0.1.0"
+}

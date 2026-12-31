@@ -1,6 +1,7 @@
 mod architecture;
 mod clones;
 mod conventions;
+pub(crate) mod history;
 pub(crate) mod policy;
 
 use crate::config::{digest, Settings};
@@ -28,6 +29,8 @@ pub struct ProjectReport {
     pub cycles: Vec<Cycle>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cohorts: Vec<Cohort>,
+    #[serde(skip)]
+    history: history::Facts,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -48,6 +51,7 @@ pub(crate) struct Fragment {
     definitions: Vec<Definition>,
     edges: Vec<architecture::ObservedEdge>,
     clones: Vec<clones::Body>,
+    helper_definitions: Vec<String>,
     operations: Vec<conventions::Operation>,
     pub issues: Vec<(&'static str, Location)>,
     pub architecture_comments: Vec<Result<Suppression, ReportError>>,
@@ -123,7 +127,18 @@ pub(crate) fn extract(
             }
         }
     }
-    for function in lookup.project_functions(enabled.conventions) {
+    let symbol_edges = enabled.architecture
+        && (settings.active.rules.contains_key(policy::ARCHITECTURE)
+            || settings
+                .active
+                .architecture
+                .cycle_kinds
+                .iter()
+                .any(|kind| *kind != Relation::Include));
+    if !symbol_edges && !enabled.clones && !enabled.conventions {
+        return fragment;
+    }
+    for function in lookup.project_functions(enabled.conventions || enabled.new_helper) {
         let body = function.item.child_by_field_name("body");
         let end = if body.is_some() {
             function.declarator.end_byte()
@@ -155,7 +170,7 @@ pub(crate) fn extract(
                     && family.operations.contains(&function.name)
                     && !family.adapters.includes(&unit.entry)
             });
-        let index_function = enabled.architecture && function.parameters.is_some();
+        let index_function = symbol_edges && function.parameters.is_some();
         let signature = (function.parameters.is_some()
             && (index_function || in_family || enabled.clones && selected_definition))
             .then(|| lookup.project_signature(&function).ok())
@@ -239,10 +254,24 @@ pub(crate) fn extract(
         if !selected_definition {
             continue;
         }
+        let stable = (enabled.new_helper || enabled.strategy_drift)
+            && declaration_origin
+                .as_ref()
+                .is_some_and(|origin| origin.expansion.is_none())
+            && unit.is_unconditional_entry_spelling(function.item.start_byte()..end);
         if enabled.clones {
+            if enabled.new_helper {
+                fragment.helper_definitions.push(function.name.clone());
+            }
             if let (Some(signature), Some(params)) = (&signature, &function.parameters) {
+                let stable_body = stable
+                    && enabled.new_helper
+                    && unit.is_unconditional_entry_spelling(body.byte_range());
                 match clones::normalize(body, params, signature, unit, lookup, site.clone()) {
-                    Some(Ok(body)) => fragment.clones.push(body),
+                    Some(Ok(mut body)) => {
+                        body.stable = stable_body;
+                        fragment.clones.push(body);
+                    }
                     Some(Err(call)) => {
                         let location = unit
                             .origin(call.byte_range())
@@ -269,6 +298,8 @@ pub(crate) fn extract(
                 path: unit.entry.clone(),
                 carrier,
                 site,
+                parameters: signature.map(|signature| signature.parameters),
+                stable,
             });
         }
     }
@@ -406,7 +437,7 @@ impl Fragment {
 }
 
 pub(crate) fn finish(
-    fragments: Vec<Fragment>,
+    mut fragments: Vec<Fragment>,
     settings: &Settings,
     enabled: Enabled,
     complete: bool,
@@ -430,7 +461,7 @@ pub(crate) fn finish(
             &mut overlaps,
         );
     }
-    if enabled.clones {
+    if settings.active.rules.contains_key(policy::CLONES) {
         findings.extend(clones::groups(
             fragments.iter().flat_map(|fragment| &fragment.clones),
             digest,
@@ -439,14 +470,27 @@ pub(crate) fn finish(
     report.complete &= overlaps.is_empty();
     if enabled.conventions {
         conventions::analyze(
-            fragments
-                .into_iter()
-                .flat_map(|fragment| fragment.operations),
+            fragments.iter().flat_map(|fragment| &fragment.operations),
             settings,
             family_complete,
             &mut report,
             &mut findings,
         );
+    }
+    if enabled.new_helper {
+        for fragment in &mut fragments {
+            report.history.helpers.append(&mut fragment.clones);
+            report
+                .history
+                .helper_definitions
+                .append(&mut fragment.helper_definitions);
+        }
+    }
+    if enabled.strategy_drift {
+        report.history.operations = fragments
+            .into_iter()
+            .flat_map(|fragment| fragment.operations)
+            .collect();
     }
     Analysis {
         report,
@@ -456,7 +500,7 @@ pub(crate) fn finish(
     }
 }
 
-fn finding(
+pub(crate) fn finding(
     id: &'static str,
     primary: &Location,
     identity: &str,
@@ -476,6 +520,7 @@ fn finding(
         message: rule.description,
         evidence,
         related_locations,
+        base_locations: Vec::new(),
         suggestion: rule.suggestion,
         legitimate_if: rule.legitimate_if,
         fingerprint: digest(

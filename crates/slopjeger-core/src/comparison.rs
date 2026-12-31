@@ -1,5 +1,6 @@
 //! Stable finding identities and review reports from full snapshot scans.
 mod baseline;
+mod review;
 mod sources;
 
 pub use baseline::{check_baseline, write_baseline};
@@ -8,6 +9,7 @@ use crate::config::Settings;
 use crate::diagnostic::{Coverage, Finding, Location, Relation, Report, ReportError};
 use crate::engine::{git_options, open_git, scan_inner, ScanOptions};
 use crate::project::{policy, Dependency};
+use crate::rules::{self, ASSERTION_REGRESSION, NEW_SUPPRESSION};
 use crate::source::{Snapshot, SourceRange};
 use serde::Serialize;
 use sources::{fingerprint, Moves, Recording, Sources};
@@ -184,6 +186,7 @@ fn observations(
     report: &mut Report,
     sources: &Sources,
     paired_paths: &BTreeMap<&str, &str>,
+    base_sources: Option<&Sources>,
 ) -> Vec<Observation> {
     let visible = std::mem::take(&mut report.findings);
     let waived = report.waived.take().unwrap_or_default();
@@ -217,6 +220,16 @@ fn observations(
                         ]))
                     })
                     .collect::<Option<_>>()?;
+                for site in &finding.base_locations {
+                    let (anchor, tokens) = span_tokens(base_sources?, &site.path, &site.range)?;
+                    related.push(fingerprint([
+                        "base".to_owned(),
+                        site.path.clone(),
+                        site.role.unwrap_or("").to_owned(),
+                        anchor,
+                        fingerprint(tokens),
+                    ]));
+                }
                 related.sort_unstable();
                 let target = dependency.as_ref().map_or_else(String::new, |dependency| {
                     fingerprint([
@@ -442,9 +455,35 @@ pub fn compare_git(
         |path| !coverage_gap(&base, path, ""),
         |path| !coverage_gap(&report, path, ""),
     );
+    if settings
+        .active
+        .rules
+        .keys()
+        .any(|id| policy::is_history_rule(id))
+    {
+        let history = crate::project::history::compare(
+            &base,
+            &report,
+            settings,
+            &moves.old_for_new,
+            |path| !moves.ambiguous_new.contains(path),
+            |path| new.selected.contains(path),
+        );
+        add_history_findings(&mut report, history);
+    }
+    if settings.active.rules.contains_key(ASSERTION_REGRESSION) {
+        let findings = review::assertion_regressions(&old, &new, settings, &moves, &base, &report);
+        add_history_findings(
+            &mut report,
+            findings
+                .into_iter()
+                .map(|finding| (finding, BTreeSet::new()))
+                .collect(),
+        );
+    }
     let mut sides: BTreeMap<Key, (Vec<Observation>, Vec<Observation>)> = BTreeMap::new();
     let mut unidentified = BTreeMap::<_, BTreeSet<_>>::new();
-    for site in observations(&mut base, &old, &BTreeMap::new()) {
+    for site in observations(&mut base, &old, &BTreeMap::new(), None) {
         if site.key.identity.is_none() {
             unidentified
                 .entry(site.key.path.clone())
@@ -457,7 +496,7 @@ pub fn compare_git(
         }
         sides.entry(site.key.clone()).or_default().0.push(site);
     }
-    for site in observations(&mut report, &new, &moves.old_for_new) {
+    for site in observations(&mut report, &new, &moves.old_for_new, Some(&old)) {
         sides.entry(site.key.clone()).or_default().1.push(site);
     }
     let targets = std::cell::OnceCell::new();
@@ -499,30 +538,33 @@ pub fn compare_git(
             audit.record(&key, state, 1, &[site], Vec::new(), &mut visible);
         }
         for site in current {
-            let state = if !uncertain(
-                &site,
-                &base,
-                settings,
-                &moves.old_for_new,
-                &moves.ambiguous_new,
-            ) && (changed_evidence(
-                &site,
-                &old,
-                &new,
-                &moves.old_for_new,
-                base.coverage.scope == "selection",
-            ) || site.dependency.as_ref().is_some_and(|dependency| {
-                let targets = targets.get_or_init(|| dependency_targets(&base, &old));
-                dependency_site(&new, &site.finding.path, &site.finding.range)
-                    .and_then(|id| targets.get(&(site.key.path.as_str(), dependency.relation, id)))
-                    .is_some_and(|old| !old.contains(dependency.target.as_str()))
-            }) || prior_unique_site(&site, &old, &new).is_some_and(|prior| {
-                // Full identities already failed to match. At a unique, covered
-                // site, the new association can use witnesses that existed at base.
-                !unidentified.get(&site.key.path).is_some_and(|sites| {
-                    sites.contains(&(site.key.rule_id, prior.start, prior.end))
-                }) && !uncertain(&site, &report, settings, &BTreeMap::new(), &BTreeSet::new())
-            })) {
+            let state = if rules::requires_diff(site.finding.rule_id)
+                || !uncertain(
+                    &site,
+                    &base,
+                    settings,
+                    &moves.old_for_new,
+                    &moves.ambiguous_new,
+                ) && (changed_evidence(
+                    &site,
+                    &old,
+                    &new,
+                    &moves.old_for_new,
+                    base.coverage.scope == "selection",
+                ) || site.dependency.as_ref().is_some_and(|dependency| {
+                    let targets = targets.get_or_init(|| dependency_targets(&base, &old));
+                    dependency_site(&new, &site.finding.path, &site.finding.range)
+                        .and_then(|id| {
+                            targets.get(&(site.key.path.as_str(), dependency.relation, id))
+                        })
+                        .is_some_and(|old| !old.contains(dependency.target.as_str()))
+                }) || prior_unique_site(&site, &old, &new).is_some_and(|prior| {
+                    // Full identities already failed to match. At a unique, covered
+                    // site, the new association can use witnesses that existed at base.
+                    !unidentified.get(&site.key.path).is_some_and(|sites| {
+                        sites.contains(&(site.key.rule_id, prior.start, prior.end))
+                    }) && !uncertain(&site, &report, settings, &BTreeMap::new(), &BTreeSet::new())
+                })) {
                 State::Introduced
             } else {
                 State::Uncertain
@@ -558,9 +600,95 @@ pub fn compare_git(
             ),
         }
     }
+    if settings.active.rules.contains_key(NEW_SUPPRESSION) {
+        review::suppression_changes(
+            &base,
+            &mut report,
+            &old,
+            &new,
+            &moves,
+            &mut audit,
+            &mut visible,
+        );
+    }
     audit.base_coverage = Some(base.coverage);
     audit.base_errors = base.errors;
+    let drift: BTreeSet<_> = visible
+        .iter()
+        .filter(|finding| finding.rule_id == policy::STRATEGY_DRIFT)
+        .map(|finding| {
+            (
+                finding.path.clone(),
+                finding.range.clone(),
+                finding.evidence[0].clone(),
+            )
+        })
+        .collect();
+    if !drift.is_empty() {
+        visible.retain(|finding| {
+            finding.rule_id != policy::CONVENTIONS
+                || !drift.contains(&(
+                    finding.path.clone(),
+                    finding.range.clone(),
+                    finding.evidence[0].clone(),
+                ))
+        });
+    }
+    let regressions: BTreeSet<_> = visible
+        .iter()
+        .filter(|finding| finding.rule_id == ASSERTION_REGRESSION)
+        .map(|finding| (finding.path.clone(), finding.range.clone()))
+        .collect();
+    if !regressions.is_empty() {
+        visible.retain(|finding| {
+            finding.rule_id != "tests.trivial-assertion"
+                || !regressions.contains(&(finding.path.clone(), finding.range.clone()))
+        });
+    }
     finish(report, audit, visible)
+}
+
+fn add_history_findings(report: &mut Report, findings: Vec<(Finding, BTreeSet<String>)>) {
+    if findings.is_empty() {
+        return;
+    }
+    let mut directives = BTreeMap::new();
+    for directive in &mut report.suppressions {
+        if rules::requires_diff(directive.rule_id) {
+            directives.insert(
+                (
+                    directive.rule_id,
+                    directive.path.clone(),
+                    directive.range.start.line + 1,
+                ),
+                directive,
+            );
+        }
+    }
+    for (finding, contexts) in findings {
+        let key = (
+            finding.rule_id,
+            finding.path.clone(),
+            finding.range.start.line,
+        );
+        if let Some(directive) = directives.get_mut(&key) {
+            let site = (directive.path.clone(), directive.range.start_byte);
+            let active = report.cycle_suppression_contexts.get(&site);
+            if contexts
+                .iter()
+                .all(|entry| active.is_some_and(|active| active.contains(entry)))
+            {
+                directive.status = "matched";
+                directive.matches.push(finding.fingerprint.clone());
+                report.waived.get_or_insert_with(Vec::new).push(finding);
+                continue;
+            }
+        }
+        report.findings.push(finding);
+    }
+    for directive in directives.values_mut() {
+        directive.matches.sort_unstable();
+    }
 }
 
 fn add_error(report: &mut Report, code: &'static str, message: String) {
@@ -580,9 +708,60 @@ fn finish(mut report: Report, mut audit: Audit, mut visible: Vec<Finding>) -> Re
             &b.fingerprint,
         ))
     });
-    audit.counts.suppressed = report.summary.suppressed_findings;
     report.findings = visible;
-    report.comparison = Some(audit);
     report.finish();
+    audit.counts.suppressed = report.summary.suppressed_findings;
+    report.comparison = Some(audit);
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagnostic::Suppression;
+    use crate::source::Coordinates;
+
+    #[test]
+    fn partial_cycle_waivers_do_not_count_as_suppressed_findings() {
+        let coordinates = Coordinates::new("// waiver\n#include \"a.hpp\"\n");
+        let directive = Suppression {
+            rule_id: policy::NEW_CYCLE,
+            path: "b.hpp".into(),
+            range: coordinates.range(0..9),
+            reason: "intentional context".into(),
+            status: "stale",
+            matches: Vec::new(),
+        };
+        let primary = Location {
+            path: directive.path.clone(),
+            range: coordinates.range(19..26),
+            role: None,
+        };
+        let finding = crate::project::finding(
+            policy::NEW_CYCLE,
+            &primary,
+            "cycle",
+            Vec::new(),
+            Vec::new(),
+            "high",
+        );
+        let fingerprint = finding.fingerprint.clone();
+        let mut report = Report::default();
+        report.suppressions.push(directive);
+        report
+            .cycle_suppression_contexts
+            .insert(("b.hpp".into(), 0), BTreeSet::from(["first.cpp".into()]));
+        add_history_findings(
+            &mut report,
+            vec![(
+                finding,
+                BTreeSet::from(["first.cpp".into(), "second.cpp".into()]),
+            )],
+        );
+        report.finish();
+        assert_eq!(report.findings[0].fingerprint, fingerprint);
+        assert_eq!(report.suppressions[0].status, "stale");
+        assert!(report.suppressions[0].matches.is_empty());
+        assert_eq!(report.summary.suppressed_findings, 0);
+    }
 }
