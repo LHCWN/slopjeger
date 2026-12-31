@@ -136,6 +136,21 @@ impl GitRevisionSnapshot {
         &self.revision
     }
 
+    pub(crate) fn read_policy(&self, name: &str, limit: u64) -> io::Result<Option<Vec<u8>>> {
+        let path = relative_path(Path::new(name))?;
+        let object = match self.entry(&path_bytes(&path))? {
+            None => return Ok(None),
+            Some(TreeEntry::Blob { object }) => object,
+            _ => return Err(invalid("expected a regular policy file")),
+        };
+        let size = blob_size(&self.repository.to_thread_local(), object)
+            .ok_or_else(|| invalid("policy blob is missing or unreadable"))?;
+        if size > limit {
+            return Err(invalid("policy file exceeds the byte limit"));
+        }
+        self.read(&blob_entry(&path, Some(size))).map(Some)
+    }
+
     fn tree_entries(
         &self,
         repository: &gix::Repository,

@@ -1,3 +1,4 @@
+pub mod comparison;
 pub mod config;
 pub mod dependencies;
 pub mod diagnostic;

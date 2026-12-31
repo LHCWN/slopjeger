@@ -16,7 +16,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct ScanOptions {
     pub workers: usize,
     pub partial_selection: bool,
@@ -45,25 +45,12 @@ pub fn scan_git_snapshots(
     settings: &Settings,
     workers: usize,
 ) -> Result<GitScan, Box<Report>> {
-    let mut snapshots = GitSnapshots::open(root, revision)
-        .map_err(|error| Box::new(Report::failed("git_snapshot_failed", error.to_string())))?;
-    snapshots
-        .select(paths)
-        .map_err(|error| Box::new(Report::failed("invalid_selection", error.to_string())))?;
-    let run = |snapshot: &dyn Snapshot| {
-        let mut report = scan(
-            snapshot,
-            settings,
-            ScanOptions {
-                workers,
-                partial_selection: snapshots.worktree().is_partial_selection(),
-            },
-        );
-        report.coverage.stages.git = 1;
-        report
-    };
-    let base = run(snapshots.base());
-    let worktree = run(snapshots.worktree());
+    let snapshots = open_git(root, revision, paths)?;
+    let options = git_options(&snapshots, workers);
+    let mut base = scan(snapshots.base(), settings, options);
+    let mut worktree = scan(snapshots.worktree(), settings, options);
+    base.coverage.stages.git = 1;
+    worktree.coverage.stages.git = 1;
     Ok(GitScan {
         snapshots,
         base,
@@ -71,7 +58,36 @@ pub fn scan_git_snapshots(
     })
 }
 
+pub(crate) fn open_git(
+    root: &Path,
+    revision: &OsStr,
+    paths: &[PathBuf],
+) -> Result<GitSnapshots, Box<Report>> {
+    let mut snapshots = GitSnapshots::open(root, revision)
+        .map_err(|error| Box::new(Report::failed("git_snapshot_failed", error.to_string())))?;
+    snapshots
+        .select(paths)
+        .map_err(|error| Box::new(Report::failed("invalid_selection", error.to_string())))?;
+    Ok(snapshots)
+}
+
+pub(crate) fn git_options(snapshots: &GitSnapshots, workers: usize) -> ScanOptions {
+    ScanOptions {
+        workers,
+        partial_selection: snapshots.worktree().is_partial_selection(),
+    }
+}
+
 pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) -> Report {
+    scan_inner(snapshot, settings, options, false)
+}
+
+pub(crate) fn scan_inner(
+    snapshot: &dyn Snapshot,
+    settings: &Settings,
+    options: ScanOptions,
+    capture_waived: bool,
+) -> Report {
     if !(1..=MAX_WORKERS).contains(&options.workers) {
         return Report::failed(
             "invalid_request",
@@ -79,6 +95,7 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
         );
     }
     let mut report = Report {
+        waived: capture_waived.then(Vec::new),
         active_config: Some(settings.active.clone()),
         config_digest: Some(digest(
             &serde_json::to_vec(&settings.active).expect("serializable settings"),
@@ -127,18 +144,17 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
     report
         .coverage
         .issues
-        .extend(inventory.discovery_errors.iter().filter_map(|error| {
-            let path = error.path.as_deref()?;
-            Some(CoverageIssue {
-                path: if path.is_empty() {
-                    ".".into()
-                } else {
-                    display_path_bytes(path)
-                },
+        .extend(inventory.discovery_errors.iter().map(|error| {
+            CoverageIssue {
+                path: error
+                    .path
+                    .as_deref()
+                    .filter(|path| !path.is_empty())
+                    .map_or_else(|| ".".into(), display_path_bytes),
                 reason: "source_discovery_failed",
                 bytes: 0,
                 location: None,
-            })
+            }
         }));
     let reason = "unsupported_git_path";
     for source in &inventory.unrepresentable {
@@ -191,7 +207,7 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
             .filter(|_| local || project.for_path(settings, &file.path).any());
         let mut record = analyze(snapshot, file, settings, &selection, preprocessor);
         if !project.any() {
-            suppression::apply(settings, &mut record);
+            suppression::apply(settings, &mut record, capture_waived);
         }
         record
     };
@@ -230,7 +246,7 @@ pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) 
     }
     for mut record in records {
         if project.any() {
-            suppression::apply(settings, &mut record);
+            suppression::apply(settings, &mut record, capture_waived);
         }
         record.merge(&mut report);
     }
@@ -415,6 +431,7 @@ struct FileReport {
     reasons: BTreeSet<&'static str>,
     issues: Vec<CoverageIssue>,
     findings: Vec<Finding>,
+    waived: Vec<Finding>,
     suppressions: Vec<Suppression>,
     errors: Vec<ReportError>,
 }
@@ -462,6 +479,9 @@ impl FileReport {
         }
         coverage.issues.extend(self.issues);
         report.findings.extend(self.findings);
+        if let Some(waived) = &mut report.waived {
+            waived.extend(self.waived);
+        }
         report.suppressions.extend(self.suppressions);
         report.errors.extend(self.errors);
     }
@@ -493,6 +513,7 @@ fn analyze(
         reasons: BTreeSet::new(),
         issues: Vec::new(),
         findings: Vec::new(),
+        waived: Vec::new(),
         suppressions: Vec::new(),
         errors: Vec::new(),
     };

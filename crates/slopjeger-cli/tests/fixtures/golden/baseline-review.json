@@ -1,0 +1,205 @@
+{
+  "schema_version": 1,
+  "tool_version": "0.1.0",
+  "mode": "baseline",
+  "config_digest": "95982f0d20ab5d2f5c58b06b9c0e068ed60dca449e2d57778977e70a87357eaf",
+  "active_config": {
+    "profile": "default",
+    "fail_on": "warning",
+    "strict_coverage": false,
+    "max_file_bytes": 4000000,
+    "extensions": [
+      "c",
+      "cc",
+      "cpp",
+      "cxx",
+      "h",
+      "hh",
+      "hpp",
+      "hxx",
+      "inl",
+      "ipp",
+      "tpp"
+    ],
+    "cpp_standard": "unknown",
+    "exclude": [],
+    "gtest_paths": [],
+    "rules": {
+      "bug.branch-clone": {
+        "blocking": false
+      }
+    }
+  },
+  "coverage": {
+    "complete": true,
+    "scope": "project",
+    "empty_scope": false,
+    "eligible_files": 2,
+    "analyzed_files": 2,
+    "partial_files": 0,
+    "skipped_files": 0,
+    "eligible_bytes": 216,
+    "analyzed_bytes": 216,
+    "partial_bytes": 0,
+    "skipped_bytes": 0,
+    "excluded_files_or_directories": 0,
+    "excluded": [],
+    "issues": [],
+    "stages": {
+      "raw_parse": 2,
+      "preprocessing": 0,
+      "project_index": 0,
+      "git": 0
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "bug.branch-clone",
+      "rule_version": 1,
+      "severity": "warning",
+      "confidence": "high",
+      "blocking": false,
+      "path": "copy.cpp",
+      "range": {
+        "start_byte": 30,
+        "end_byte": 97,
+        "start": {
+          "line": 2,
+          "column": 5
+        },
+        "end": {
+          "line": 6,
+          "column": 6
+        }
+      },
+      "message": "The explicit if and else bodies have identical syntax.",
+      "evidence": [
+        "Both branch bodies have the same syntax and token spelling."
+      ],
+      "related_locations": [
+        {
+          "path": "copy.cpp",
+          "range": {
+            "start_byte": 41,
+            "end_byte": 66,
+            "start": {
+              "line": 2,
+              "column": 16
+            },
+            "end": {
+              "line": 4,
+              "column": 6
+            }
+          }
+        },
+        {
+          "path": "copy.cpp",
+          "range": {
+            "start_byte": 72,
+            "end_byte": 97,
+            "start": {
+              "line": 4,
+              "column": 12
+            },
+            "end": {
+              "line": 6,
+              "column": 6
+            }
+          }
+        }
+      ],
+      "suggestion": "Check whether each branch performs the intended work. Preserve any effects of evaluating the condition.",
+      "legitimate_if": "The two cases are intentionally spelled out separately.",
+      "fingerprint": "be15df352bcccadaf00d269443bef35accaca7715843d5d263d109d42aac2776"
+    }
+  ],
+  "suppressions": [],
+  "errors": [],
+  "summary": {
+    "findings": 1,
+    "blocking_findings": 0,
+    "suppressed_findings": 0,
+    "stale_suppressions": 0,
+    "skip_reasons": {},
+    "exit_code": 0
+  },
+  "comparison": {
+    "counts": {
+      "introduced": 1,
+      "unchanged": 0,
+      "resolved": 0,
+      "uncertain": 0,
+      "suppressed": 0,
+      "baselined": 1,
+      "stale": 1
+    },
+    "groups": [
+      {
+        "state": "introduced",
+        "path": "copy.cpp",
+        "rule_id": "bug.branch-clone",
+        "identity": "99e6304f278141e8db5920115c2b4e6ae45afb09aa65a31acd6d979612ab5eec",
+        "previous_count": 0,
+        "excess_current": 1,
+        "previous": [],
+        "current": [
+          {
+            "path": "copy.cpp",
+            "range": {
+              "start_byte": 30,
+              "end_byte": 97,
+              "start": {
+                "line": 2,
+                "column": 5
+              },
+              "end": {
+                "line": 6,
+                "column": 6
+              }
+            },
+            "fingerprint": "be15df352bcccadaf00d269443bef35accaca7715843d5d263d109d42aac2776",
+            "suppressed": false
+          }
+        ]
+      },
+      {
+        "state": "baselined",
+        "path": "existing.cpp",
+        "rule_id": "bug.branch-clone",
+        "identity": "99e6304f278141e8db5920115c2b4e6ae45afb09aa65a31acd6d979612ab5eec",
+        "previous_count": 1,
+        "excess_current": 0,
+        "previous": [],
+        "current": [
+          {
+            "path": "existing.cpp",
+            "range": {
+              "start_byte": 45,
+              "end_byte": 113,
+              "start": {
+                "line": 3,
+                "column": 5
+              },
+              "end": {
+                "line": 7,
+                "column": 6
+              }
+            },
+            "fingerprint": "fd65ea2dd5eae68314c0c656046097a9e0798ade44767b0af5c54f931d572fc3",
+            "suppressed": false
+          }
+        ]
+      },
+      {
+        "state": "stale",
+        "path": "stale.cpp",
+        "rule_id": "bug.branch-clone",
+        "identity": "73b6a91a64f01617d725cff43598a8740f800035836ae8e737a3d087d6e36f9f",
+        "previous_count": 1,
+        "excess_current": 0,
+        "previous": [],
+        "current": []
+      }
+    ]
+  }
+}

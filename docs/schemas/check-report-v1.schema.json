@@ -7,7 +7,7 @@
   "properties": {
     "schema_version": {"const": 1},
     "tool_version": {"type": "string"},
-    "mode": {"enum": ["check", "conventions"]},
+    "mode": {"enum": ["check", "conventions", "diff", "baseline", "baseline_write"]},
     "config_digest": {"oneOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
     "active_config": {"oneOf": [{"$ref": "#/$defs/config"}, {"type": "null"}]},
     "coverage": {"$ref": "#/$defs/coverage"},
@@ -15,7 +15,8 @@
     "suppressions": {"type": "array", "items": {"$ref": "#/$defs/suppression"}},
     "errors": {"type": "array", "items": {"$ref": "#/$defs/error"}},
     "summary": {"$ref": "#/$defs/summary"},
-    "project": {"$ref": "#/$defs/project"}
+    "project": {"$ref": "#/$defs/project"},
+    "comparison": {"$ref": "#/$defs/comparison"}
   },
   "$defs": {
     "count": {"type": "integer", "minimum": 0},
@@ -368,6 +369,63 @@
         "code": {"type": "string"},
         "message": {"type": "string"},
         "location": {"oneOf": [{"$ref": "#/$defs/location"}, {"type": "null"}]}
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["counts", "groups"],
+      "dependentRequired": {"base_revision": ["base_coverage"], "base_coverage": ["base_revision"]},
+      "properties": {
+        "base_revision": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+        "base_coverage": {"$ref": "#/$defs/coverage"},
+        "base_errors": {"type": "array", "items": {"$ref": "#/$defs/error"}},
+        "changed_policy": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"enum": [".slopjeger.toml", ".slopjegerignore"]}
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["introduced", "unchanged", "resolved", "uncertain", "suppressed", "baselined", "stale"],
+          "properties": {
+            "introduced": {"$ref": "#/$defs/count"},
+            "unchanged": {"$ref": "#/$defs/count"},
+            "resolved": {"$ref": "#/$defs/count"},
+            "uncertain": {"$ref": "#/$defs/count"},
+            "suppressed": {"$ref": "#/$defs/count"},
+            "baselined": {"$ref": "#/$defs/count"},
+            "stale": {"$ref": "#/$defs/count"}
+          }
+        },
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/comparison_group"}}
+      }
+    },
+    "comparison_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "path", "rule_id", "identity", "previous_count", "excess_current", "previous", "current"],
+      "properties": {
+        "state": {"enum": ["introduced", "unchanged", "resolved", "uncertain", "baselined", "stale"]},
+        "path": {"type": "string"},
+        "rule_id": {"type": "string"},
+        "identity": {"oneOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+        "previous_count": {"$ref": "#/$defs/count"},
+        "excess_current": {"$ref": "#/$defs/count"},
+        "previous": {"type": "array", "items": {"$ref": "#/$defs/comparison_site"}},
+        "current": {"type": "array", "items": {"$ref": "#/$defs/comparison_site"}}
+      }
+    },
+    "comparison_site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "range", "fingerprint", "suppressed"],
+      "properties": {
+        "path": {"type": "string"},
+        "range": {"$ref": "#/$defs/range"},
+        "fingerprint": {"$ref": "#/$defs/digest"},
+        "suppressed": {"type": "boolean"}
       }
     },
     "summary": {

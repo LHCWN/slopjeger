@@ -1,5 +1,7 @@
 use crate::Format;
-use slopjeger_core::diagnostic::Report;
+use slopjeger_core::comparison::State;
+use slopjeger_core::diagnostic::{Coverage, Report};
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 
 pub(super) fn report(report: &Report, format: Format) -> io::Result<u8> {
@@ -18,12 +20,28 @@ pub(super) fn report(report: &Report, format: Format) -> io::Result<u8> {
 }
 
 fn text(report: &Report, out: &mut impl Write, errors: &mut impl Write) -> io::Result<()> {
+    let uncertain: BTreeSet<_> = report
+        .comparison
+        .iter()
+        .flat_map(|audit| &audit.groups)
+        .filter(|group| group.state == State::Uncertain)
+        .flat_map(|group| group.current.iter().map(|site| site.fingerprint.as_str()))
+        .collect();
     for finding in &report.findings {
         let start = &finding.range.start;
         writeln!(
             out,
-            "{}:{}:{}: {} [{}]",
-            finding.path, start.line, start.column, finding.message, finding.rule_id
+            "{}:{}:{}: {} [{}]{}",
+            finding.path,
+            start.line,
+            start.column,
+            finding.message,
+            finding.rule_id,
+            if uncertain.contains(finding.fingerprint.as_str()) {
+                " (comparison uncertain)"
+            } else {
+                ""
+            }
         )?;
         for location in &finding.related_locations {
             let start = &location.range.start;
@@ -91,18 +109,40 @@ fn text(report: &Report, out: &mut impl Write, errors: &mut impl Write) -> io::R
             suppression.reason
         )?;
     }
-    for issue in &report.coverage.issues {
-        if let Some(location) = &issue.location {
-            let start = &location.range.start;
-            writeln!(
-                out,
-                "{}:{}:{}: coverage {}",
-                location.path, start.line, start.column, issue.reason
-            )?;
-        } else {
-            writeln!(out, "{}: coverage {}", issue.path, issue.reason)?;
+    if let Some(audit) = &report.comparison {
+        let counts = &audit.counts;
+        writeln!(
+            out,
+            "{} introduced, {} unchanged, {} resolved, {} uncertain, {} suppressed, {} baselined, {} stale",
+            counts.introduced, counts.unchanged, counts.resolved, counts.uncertain,
+            counts.suppressed, counts.baselined, counts.stale
+        )?;
+        for path in &audit.changed_policy {
+            writeln!(out, "{path} changed since the base revision")?;
+        }
+        for group in &audit.groups {
+            if group.state == State::Uncertain
+                && group.previous_count > 0
+                && group.excess_current > 0
+            {
+                writeln!(
+                    out,
+                    "{}: {} excess occurrence(s) across {} candidate sites [{}]",
+                    group.path,
+                    group.excess_current,
+                    group.current.len(),
+                    group.rule_id
+                )?;
+            }
+        }
+        for error in &audit.base_errors {
+            writeln!(errors, "base: {} [{}]", error.message, error.code)?;
+        }
+        if let Some(coverage) = &audit.base_coverage {
+            coverage_issues(coverage, "base: ", out)?;
         }
     }
+    coverage_issues(&report.coverage, "", out)?;
     if report.active_config.is_some() {
         let coverage = &report.coverage;
         if coverage.empty_scope {
@@ -128,6 +168,22 @@ fn text(report: &Report, out: &mut impl Write, errors: &mut impl Write) -> io::R
             )?;
         }
         writeln!(errors, "{} [{}]", error.message, error.code)?;
+    }
+    Ok(())
+}
+
+fn coverage_issues(coverage: &Coverage, prefix: &str, out: &mut impl Write) -> io::Result<()> {
+    for issue in &coverage.issues {
+        if let Some(location) = &issue.location {
+            let start = &location.range.start;
+            writeln!(
+                out,
+                "{prefix}{}:{}:{}: coverage {}",
+                location.path, start.line, start.column, issue.reason
+            )?;
+        } else {
+            writeln!(out, "{prefix}{}: coverage {}", issue.path, issue.reason)?;
+        }
     }
     Ok(())
 }

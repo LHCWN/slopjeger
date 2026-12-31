@@ -56,7 +56,16 @@ pub(crate) struct Fragment {
 
 pub(crate) struct ContextualFinding {
     pub finding: Finding,
+    pub dependency: Dependency,
     pub contexts: BTreeSet<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Dependency {
+    pub relation: Relation,
+    pub target: String,
+    pub from_component: String,
+    pub to_component: String,
 }
 
 pub(crate) struct Analysis {

@@ -1,4 +1,6 @@
-use super::{finding, policy::ARCHITECTURE, role, ContextualFinding, Fragment, ProjectReport};
+use super::{
+    finding, policy::ARCHITECTURE, role, ContextualFinding, Dependency, Fragment, ProjectReport,
+};
 use crate::config::Settings;
 use crate::diagnostic::Location;
 use serde::Serialize;
@@ -211,6 +213,12 @@ pub(super) fn analyze(
                             witnesses,
                             "high",
                         ),
+                        dependency: Dependency {
+                            relation: edge.kind,
+                            target: target.clone(),
+                            from_component: from.clone(),
+                            to_component: to.clone(),
+                        },
                         contexts: BTreeSet::new(),
                     });
                     index

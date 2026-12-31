@@ -20,6 +20,18 @@ pub struct Report {
     pub summary: Summary,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<crate::comparison::Audit>,
+    #[serde(skip)]
+    pub(crate) waived: Option<Vec<Finding>>,
+    #[serde(skip)]
+    pub(crate) dependencies: BTreeMap<
+        String,
+        (
+            crate::project::Dependency,
+            std::collections::BTreeSet<String>,
+        ),
+    >,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -127,6 +139,9 @@ impl Default for Report {
             errors: Vec::new(),
             summary: Summary::default(),
             project: None,
+            comparison: None,
+            waived: None,
+            dependencies: BTreeMap::new(),
         }
     }
 }

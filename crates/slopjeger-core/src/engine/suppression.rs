@@ -99,9 +99,19 @@ pub(super) fn apply_architecture(
     report: &mut Report,
 ) {
     if comments.is_empty() {
-        report
-            .findings
-            .extend(findings.into_iter().map(|observation| observation.finding));
+        for ContextualFinding {
+            finding,
+            dependency,
+            contexts,
+        } in findings
+        {
+            if report.waived.is_some() {
+                report
+                    .dependencies
+                    .insert(finding.fingerprint.clone(), (dependency, contexts));
+            }
+            report.findings.push(finding);
+        }
         return;
     }
     let mut directives = BTreeMap::new();
@@ -140,7 +150,12 @@ pub(super) fn apply_architecture(
             }
         }
     }
-    for ContextualFinding { finding, contexts } in findings {
+    for ContextualFinding {
+        finding,
+        dependency,
+        contexts,
+    } in findings
+    {
         let matched: Vec<_> = contexts
             .iter()
             .filter_map(|entry| {
@@ -176,8 +191,15 @@ pub(super) fn apply_architecture(
                 .matches
                 .push(fingerprint);
         }
+        if report.waived.is_some() {
+            report
+                .dependencies
+                .insert(finding.fingerprint.clone(), (dependency, contexts));
+        }
         if !fully_suppressed {
             report.findings.push(finding);
+        } else if let Some(waived) = &mut report.waived {
+            waived.push(finding);
         }
     }
     for ((path, start), mut directive) in directives {
@@ -200,7 +222,7 @@ pub(super) fn apply_architecture(
     }
 }
 
-pub(super) fn apply(settings: &Settings, result: &mut FileReport) {
+pub(super) fn apply(settings: &Settings, result: &mut FileReport, capture_waived: bool) {
     let directives = &mut result.suppressions;
     let mut by_line = BTreeMap::new();
     for (index, directive) in directives.iter_mut().enumerate() {
@@ -213,14 +235,18 @@ pub(super) fn apply(settings: &Settings, result: &mut FileReport) {
             directive.status = "disabled";
         }
     }
-    result.findings.retain(|finding| {
+    for finding in result.findings.extract_if(.., |finding| {
         let Some(&index) = by_line.get(&(finding.rule_id, finding.range.start.line)) else {
-            return true;
+            return false;
         };
         directives[index].status = "matched";
         directives[index].matches.push(finding.fingerprint.clone());
-        false
-    });
+        true
+    }) {
+        if capture_waived {
+            result.waived.push(finding);
+        }
+    }
     for directive in directives {
         directive.matches.sort_unstable();
     }

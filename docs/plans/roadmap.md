@@ -22,7 +22,7 @@ The implemented `default` profile selects five advisory syntax checks. Rule name
 
 1. The maintainer confirmed hosted CI for the [ten-rule local foundation](../validation/M1c.md).
 2. Verify the hosted Windows and Rust 1.95.0 jobs for the M2 project checks and M3 Git snapshots. [M2 evidence](../validation/M2.md) · [M3 evidence](../validation/M3.md)
-3. Build finding matching and baselines on the [M3 Git snapshot scans](../validation/M3.md).
+3. Build the project history rules on [M3 finding matching and baselines](../validation/M3.md#comparison-replay), then add review checks and SARIF export.
 4. Use the [experiments plan](experiments.md) to evaluate additional architecture and code review checks without turning every idea into a release dependency. Run [regressions](../validation/regressions.md) and [comparisons](../validation/comparison.md) at each gate.
 5. During the M4 pilot, collect recurrence examples with an owner and expected evidence. In M5, prove reuse with two independent rules over one matcher. Deliver typed TOML authoring, pack validation and pinning, named profiles, scoped overrides and rule or pack disablement. Evaluate a bounded DSL and Python pack authoring on reviewed cases. [M5 Shared rules](shared-rules-and-security.md#m5--shared-rules)
 6. Pilot an opt-in security profile with a decision for each rule. Start with fixed-array bounds and discarded required validation results. Include sensitive data sent to logs when the necessary source, destination and redaction evidence is supported. [M6 Security checks](shared-rules-and-security.md#m6--security-checks)
