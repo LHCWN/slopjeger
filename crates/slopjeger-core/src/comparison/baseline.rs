@@ -6,7 +6,7 @@ use crate::config::Settings;
 use crate::diagnostic::Report;
 use crate::engine::{history_requires_diff, ScanOptions};
 use crate::rules;
-use crate::source::FilesystemSnapshot;
+use crate::source::{ExternalHeaders, FilesystemSnapshot};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -152,7 +152,8 @@ pub fn write_baseline(
         report.mode = "baseline_write";
         return report;
     }
-    let (mut report, sources) = scan_recorded(snapshot, settings, options);
+    let headers = ExternalHeaders::new(&settings.external_include_paths);
+    let (mut report, sources) = scan_recorded(snapshot, &headers, settings, options);
     report.mode = "baseline_write";
     if !report.errors.is_empty() {
         return report;
@@ -221,7 +222,8 @@ pub fn check_baseline(
             return report;
         }
     };
-    let (mut report, sources) = scan_recorded(snapshot, settings, options);
+    let headers = ExternalHeaders::new(&settings.external_include_paths);
+    let (mut report, sources) = scan_recorded(snapshot, &headers, settings, options);
     report.mode = "baseline";
     if let Err(message) = baseline.validate(&Baseline::for_report(snapshot, &report)) {
         add_error(&mut report, "invalid_baseline", message.into());
@@ -256,7 +258,11 @@ pub fn check_baseline(
             let possible_move = key.identity.as_ref().is_some_and(|identity| {
                 missing.contains(&(key.rule_id.to_owned(), identity.clone()))
             });
-            if key.identity.is_none() || !prior.is_empty() || possible_move {
+            if key.identity.is_none()
+                || !prior.is_empty()
+                || possible_move
+                || current.iter().any(|site| site.finding.confidence == "low")
+            {
                 State::Uncertain
             } else {
                 State::Introduced

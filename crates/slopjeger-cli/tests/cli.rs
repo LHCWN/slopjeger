@@ -145,19 +145,13 @@ fn coverage_partitions_and_parallel_results_are_stable() {
     assert_eq!(coverage["eligible_bytes"], bytes);
     assert_eq!(report["findings"][0]["path"], "dir with spaces/é🦀.cpp");
     assert_eq!(report["findings"][0]["range"]["start_byte"], 31);
-    let strict = json(
-        dir,
-        &[
-            "check",
-            "--max-file-bytes",
-            "256",
-            "--strict-coverage",
-            "--format",
-            "json",
-        ],
-        2,
-    );
-    assert_eq!(strict["errors"][0]["code"], "strict_coverage");
+    let text = cli(dir, &["check", "--max-file-bytes", "256"]);
+    assert!(text.status.success());
+    assert!(text.stderr.is_empty());
+    let stdout = String::from_utf8(text.stdout).unwrap();
+    assert!(stdout.contains("[bug.branch-clone]"), "{stdout}");
+    assert!(stdout.contains("1 partial, 2 skipped"), "{stdout}");
+    assert!(!stdout.contains(": coverage "), "{stdout}");
 }
 
 #[test]
@@ -214,7 +208,7 @@ fn closed_stdout_preserves_check_exit_status() {
         (&["check", "--format=json"][..], 0),
         (&["check", "--format=json", "--only=bug.typo"][..], 2),
         (&["check", "--format=json", "--workers=0"][..], 2),
-        (&["check", "--strict-coverage"][..], 2),
+        (&["check"][..], 0),
     ] {
         let (reader, writer) = io::pipe().unwrap();
         drop(reader);
@@ -234,7 +228,7 @@ fn closed_stdout_preserves_check_exit_status() {
 fn empty_projects_and_positional_scopes() {
     let root = TempDir::new().unwrap();
     let dir = root.path();
-    let empty = json(dir, &["check", "--strict-coverage", "--format=json"], 0);
+    let empty = json(dir, &["check", "--format=json"], 0);
     assert_eq!(empty["coverage"]["empty_scope"], true);
     fs::create_dir(dir.join("selected")).unwrap();
     fs::write(dir.join("selected/in.cpp"), SOURCE).unwrap();
@@ -406,7 +400,7 @@ fn rules_and_explain_use_the_same_catalog() {
     let cmd = cli(root.path(), &["rules"]);
     assert!(cmd.status.success());
     let list = String::from_utf8(cmd.stdout).unwrap();
-    assert_eq!(list.lines().count(), 18);
+    assert_eq!(list.lines().count(), 19);
     let ids: Vec<_> = list
         .lines()
         .map(|line| line.split_once('\t').unwrap().0)
@@ -419,6 +413,7 @@ fn rules_and_explain_use_the_same_catalog() {
     assert!(ids.contains(&"tests.assertion-regression"));
     assert!(ids.contains(&"review.new-suppression"));
     assert!(ids.contains(&"errors.placeholder-success"));
+    assert!(ids.contains(&"bug.invalidated-iterator"));
     for id in ids {
         let detail = cli(root.path(), &["explain", id]);
         assert!(detail.status.success());
@@ -426,6 +421,64 @@ fn rules_and_explain_use_the_same_catalog() {
     }
     let unknown = cli(root.path(), &["explain", "typo"]);
     assert_eq!(unknown.status.code(), Some(2));
+}
+
+#[test]
+fn modeled_container_methods_distinguish_guaranteed_iterator_invalidation() {
+    let root = TempDir::new().unwrap();
+    let source = include_str!("fixtures/invalidated-iterator/main.cpp");
+    fs::write(root.path().join("main.cpp"), source).unwrap();
+    let report = json(
+        root.path(),
+        &["check", "--only=bug.invalidated-iterator", "--format=json"],
+        0,
+    );
+    let findings = report["findings"].as_array().unwrap();
+    let expected = [
+        ("*it", "values.begin()", "values.push_back(1)"),
+        ("*it", "values.begin()", "values.emplace(it, 2)"),
+        ("it == values.end()", "values.end()", "values.insert(it, 1)"),
+        (
+            "it == values.cend()",
+            "values.cend()",
+            "values.push_back(2)",
+        ),
+        ("it->second", "values.find(1)", "values.erase(it)"),
+        ("*it", "values.begin()", "values.clear()"),
+        ("*it", "values.cbegin()", "values.clear()"),
+        ("++it", "values.lower_bound(1)", "values.erase(it)"),
+        ("it != values.end()", "values.find(3)", "values.erase(it)"),
+        ("*it", "values.begin()", "values.push_back(13)"),
+        ("*it", "values.begin()", "values.push_back(14)"),
+        ("*it", "values.begin()", "values.push_back(15)"),
+        (
+            "it == values.cend()",
+            "values.cend()",
+            "values.push_back(16)",
+        ),
+    ];
+    assert_eq!(findings.len(), expected.len(), "{report}");
+    for (finding, (use_site, acquisition, mutation)) in findings.iter().zip(expected) {
+        assert_eq!(finding["blocking"], false);
+        assert_eq!(original_bytes(finding, source, "main.cpp"), use_site);
+        let locations = finding["related_locations"].as_array().unwrap();
+        assert_eq!(locations[0]["role"], "iterator_acquisition");
+        assert_eq!(
+            original_bytes(&locations[0], source, "main.cpp"),
+            acquisition
+        );
+        assert_eq!(locations[1]["role"], "invalidating_call");
+        assert_eq!(original_bytes(&locations[1], source, "main.cpp"), mutation);
+    }
+    let issues = report["coverage"]["issues"].as_array().unwrap();
+    assert!(issues
+        .iter()
+        .any(|issue| issue["reason"] == "missing_include"));
+    assert_eq!(report["coverage"]["skipped_files"], 0);
+    let default = json(root.path(), &["check", "--format=json"], 0);
+    assert!(default["active_config"]["rules"]
+        .get("bug.invalidated-iterator")
+        .is_none());
 }
 
 #[cfg(unix)]
@@ -572,12 +625,7 @@ fn lossy_conversion_distinguishes_failure_absence_and_uncertainty() {
         original_bytes(&issue["location"], LOSSY_SOURCE, "main.cpp"),
         "return std::nullopt;"
     );
-    let mut strict = LOSSY_CHECK.to_vec();
-    strict.push("--strict-coverage");
-    assert_eq!(
-        json(dir, &strict, 2)["errors"][0]["code"],
-        "strict_coverage"
-    );
+    assert_eq!(uncertain["errors"], serde_json::json!([]));
     assert_eq!(
         fs::read_to_string(dir.join("main.cpp")).unwrap(),
         LOSSY_SOURCE
@@ -740,8 +788,6 @@ fn lossy_conversion_preserves_local_and_configuration_boundaries() {
 fn lossy_conversion_checks_negation_visibility_and_adl() {
     let root = TempDir::new().unwrap();
     let dir = root.path();
-    let mut strict = LOSSY_CHECK.to_vec();
-    strict.push("--strict-coverage");
     let unrelated = "\nnamespace unrelated { struct Flag {}; bool operator!(Flag); }\n";
     let late_global = "\nbool operator!(const std::expected<Value, Error>&);\n";
     for (source, header) in [
@@ -753,7 +799,7 @@ fn lossy_conversion_checks_negation_visibility_and_adl() {
         ),
     ] {
         lossy_fixture(dir, &source, &header, LOSSY_CONFIG);
-        let report = json(dir, &strict, 0);
+        let report = json(dir, LOSSY_CHECK, 0);
         assert_eq!(report["summary"]["findings"], 1, "{report}");
         assert_eq!(report["coverage"]["complete"], true);
     }
@@ -780,7 +826,7 @@ fn lossy_conversion_checks_negation_visibility_and_adl() {
         ),
     ] {
         lossy_fixture(dir, &source, &header, LOSSY_CONFIG);
-        let report = json(dir, &strict, 2);
+        let report = json(dir, LOSSY_CHECK, 0);
         assert_eq!(report["summary"]["findings"], 0);
         assert_eq!(
             report["coverage"]["issues"][0]["reason"],
@@ -828,13 +874,11 @@ success = 0
             format!("return {spelling};")
         );
     }
-    let mut strict = LOSSY_CHECK.to_vec();
-    strict.push("--strict-coverage");
     let source = status.replace("return -1;", "return STATUS;");
-    for (value, exit) in [(0, 0), (1, 2)] {
+    for value in [0, 1] {
         let source = format!("#define STATUS {value}\n{source}");
         lossy_fixture(dir, &source, LOSSY_HEADER, &model);
-        let report = json(dir, &strict, exit);
+        let report = json(dir, LOSSY_CHECK, 0);
         assert_eq!(report["summary"]["findings"], 0);
         assert_eq!(report["coverage"]["complete"], value == 0);
         if value != 0 {
@@ -970,7 +1014,7 @@ fn targeted_semantic_scans_only_probe_relevant_include_paths() {
     fs::set_permissions(&unavailable, fs::Permissions::from_mode(0o000)).unwrap();
     let denied = fs::metadata(unavailable.join("api.hpp"))
         .is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied);
-    let selected = cli(dir, &[LOSSY_CHECK, &["--strict-coverage"]].concat());
+    let selected = cli(dir, LOSSY_CHECK);
     let mixed = cli(
         dir,
         &[
@@ -1007,6 +1051,809 @@ fn targeted_semantic_scans_only_probe_relevant_include_paths() {
         );
         assert_eq!(report["errors"][0]["code"], "source_read_failed");
     }
+}
+
+#[test]
+fn unavailable_headers_leave_macro_dependent_branches_uncertain() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(dir.join("sdk.h"), "#define SDK_MODE 1\n#undef OLD_MODE\n").unwrap();
+    fs::write(dir.join(".slopjeger.toml"), "[scan]\nexclude = ['sdk.h']\n").unwrap();
+    let source = r#"#define OLD_MODE 1
+#include "sdk.h"
+#ifndef SDK_MODE
+// slopjeger-ignore-next-line[bug.branch-clone]:
+int unavailable(bool b) { if (b) { return 1; } else { return 1; } }
+#endif
+#ifdef OLD_MODE
+int stale(bool b) { if (b) { return 2; } else { return 2; } }
+#endif
+int unrelated(bool b) { if (b) { return 3; } else { return 3; } }
+#define SDK_MODE 1
+#if SDK_MODE
+int restored(bool b) { if (b) { return 4; } else { return 4; } }
+#endif
+#undef OLD_MODE
+#ifndef OLD_MODE
+int confirmed(bool b) { if (b) { return 5; } else { return 5; } }
+#endif
+"#;
+    fs::write(dir.join("main.cpp"), source).unwrap();
+    let args = [
+        "check",
+        "--only=bug.branch-clone,errors.ignored-result",
+        "--format=json",
+    ];
+    let report = json(dir, &args, 0);
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 3, "{report}");
+    for (finding, value) in findings.iter().zip([3, 4, 5]) {
+        assert_eq!(
+            original_bytes(finding, source, "main.cpp"),
+            format!("if (b) {{ return {value}; }} else {{ return {value}; }}")
+        );
+    }
+    let issue = report["coverage"]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|issue| issue["reason"] == "missing_include")
+        .unwrap();
+    assert_eq!(
+        original_bytes(&issue["location"], source, "main.cpp"),
+        "\"sdk.h\""
+    );
+    assert_eq!(report["errors"], serde_json::json!([]));
+
+    let modeled_source = source.replace("#include \"sdk.h\"", "#include <vector>");
+    fs::write(dir.join("main.cpp"), &modeled_source).unwrap();
+    let report = json(dir, &args, 0);
+    assert_eq!(report["summary"]["findings"], 3, "{report}");
+    assert!(report["coverage"]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|issue| issue["reason"] == "modeled_standard_header"));
+}
+
+#[test]
+fn unsupported_macro_writes_leave_only_the_affected_bindings_uncertain() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let source = r#"#define INDEPENDENT 1
+#define SPLI\
+CED 1
+#ifndef SPLICED
+// slopjeger-ignore-next-line[bug.branch-clone]:
+int inactive_splice(bool b) { if (b) { return 1; } else { return 1; } }
+#endif
+#define VARIADIC(prefix, ...) prefix ## __VA_ARGS__
+#ifndef VARIADIC
+int inactive_variadic(bool b) { if (b) { return 2; } else { return 2; } }
+#endif
+#define ERASE 1
+#undef ER\
+ASE
+#if ERASE
+int inactive_undef(bool b) { if (b) { return 3; } else { return 3; } }
+#endif
+#define RESTORED 0
+#pragma push_macro("RESTORED")
+#undef RESTORED
+#define RESTORED 1
+#pragma pop_macro("RESTORED")
+#if RESTORED
+int inactive_pop(bool b) { if (b) { return 4; } else { return 4; } }
+#endif
+#if INDEPENDENT
+int independent(bool b) { if (b) { return 5; } else { return 5; } }
+#endif
+#undef RESTORED
+#ifndef RESTORED
+int rebound(bool b) { if (b) { return 6; } else { return 6; } }
+#endif
+"#;
+    fs::write(dir.join("main.cpp"), source).unwrap();
+    let report = json(
+        dir,
+        &[
+            "check",
+            "--only=bug.branch-clone,errors.ignored-result",
+            "--format=json",
+        ],
+        0,
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "{report}");
+    for (finding, value) in findings.iter().zip([5, 6]) {
+        assert_eq!(
+            original_bytes(finding, source, "main.cpp"),
+            format!("if (b) {{ return {value}; }} else {{ return {value}; }}")
+        );
+    }
+    let conditions: Vec<_> = report["coverage"]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|issue| issue["reason"] == "unsupported_condition")
+        .map(|issue| original_bytes(&issue["location"], source, "main.cpp"))
+        .collect();
+    assert_eq!(
+        conditions,
+        [
+            "#ifndef SPLICED",
+            "#ifndef VARIADIC",
+            "#if ERASE",
+            "#if RESTORED"
+        ]
+    );
+}
+
+#[test]
+fn inactive_nested_arms_preserve_unaffected_macro_bindings() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let source = r#"#define ENABLED 1
+#if 1 + 1
+#if 0
+#include "unavailable.h"
+#elif 1
+#else
+#undef ENABLED
+#endif
+#endif
+#if ENABLED
+int unaffected(bool b) { if (b) { return 1; } else { return 1; } }
+#endif
+"#;
+    fs::write(dir.join("main.cpp"), source).unwrap();
+    let report = json(
+        dir,
+        &[
+            "check",
+            "--only=bug.branch-clone,errors.ignored-result",
+            "--format=json",
+        ],
+        0,
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{report}");
+    assert_eq!(
+        original_bytes(&findings[0], source, "main.cpp"),
+        "if (b) { return 1; } else { return 1; }"
+    );
+}
+
+#[test]
+fn raw_and_preprocessed_observations_count_as_one_syntax_finding() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let source = "#include <vector>\n#define N 1\nvoid f() { auto n = N; return; }\n";
+    fs::write(dir.join("main.cpp"), source).unwrap();
+    let args = [
+        "check",
+        "--only=simplify.redundant-return,errors.ignored-result",
+        "--format=json",
+    ];
+    let report = json(dir, &args, 0);
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{report}");
+    assert_eq!(findings[0]["confidence"], "high");
+    assert_eq!(original_bytes(&findings[0], source, "main.cpp"), "return;");
+    let suppressed = source.replace(
+        "return;",
+        "\n// slopjeger-ignore-next-line[simplify.redundant-return]: demonstration\nreturn;",
+    );
+    fs::write(dir.join("main.cpp"), suppressed).unwrap();
+    let report = json(dir, &args, 0);
+    assert_eq!(report["summary"]["findings"], 0, "{report}");
+    assert_eq!(report["summary"]["suppressed_findings"], 1, "{report}");
+}
+
+#[test]
+fn redundant_return_requires_an_original_function_tail() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let source = r#"void side_effect();
+void unsafe_simplification() {
+    return;
+#if 1 + 1
+    side_effect();
+#endif
+}
+#if 1
+void valid_simplification() {
+    return;
+}
+#endif
+"#;
+    fs::write(dir.join("main.cpp"), source).unwrap();
+    let report = json(
+        dir,
+        &[
+            "check",
+            "--only=simplify.redundant-return,errors.ignored-result",
+            "--format=json",
+        ],
+        0,
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{report}");
+    let finding = &findings[0];
+    assert_eq!(original_bytes(finding, source, "main.cpp"), "return;");
+    assert_eq!(
+        finding["range"]["start_byte"],
+        source.rfind("return;").unwrap()
+    );
+}
+
+#[test]
+fn project_recovers_after_standard_and_missing_sdk_headers() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let source = r#"#include <vector>
+#include "absent-sdk.h"
+#define ENABLED 1
+#if 1 << FEATURE
+void unknown_arm() { if (true) { outside(); } else { outside(); } }
+#endif
+int checked(bool ready) {
+    if (ready) { return 1; } else { return 1; }
+    return ::outside();
+}
+int control(bool ready) {
+    if (ready) { return 1; } else { return 2; }
+}
+#ifdef ENABLED
+int guarded(bool ready) {
+    if (ready) { return 3; } else { return 3; }
+}
+#endif
+"#;
+    fs::write(dir.join("main.cpp"), source).unwrap();
+    let report = json(
+        dir,
+        &[
+            "check",
+            "--only=architecture.forbidden-dependency,bug.branch-clone",
+            "--format=json",
+        ],
+        0,
+    );
+    assert_eq!(report["coverage"]["stages"]["project_index"], 1);
+    assert_eq!(report["coverage"]["stages"]["recovered_index"], 1);
+    assert_eq!(report["coverage"]["partial_files"], 1);
+    let issues = report["coverage"]["issues"].as_array().unwrap();
+    for (reason, spelling) in [
+        ("modeled_standard_header", "<vector>"),
+        ("missing_include", "\"absent-sdk.h\""),
+        ("unsupported_condition", "#if 1 << FEATURE"),
+    ] {
+        let issue = issues
+            .iter()
+            .find(|issue| issue["reason"] == reason)
+            .unwrap();
+        assert_eq!(
+            original_bytes(&issue["location"], source, "main.cpp"),
+            spelling
+        );
+    }
+    let definitions = report["project"]["observed_declarations"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        definitions
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["checked", "control", "guarded"]
+    );
+    let calls = report["project"]["edges"].as_array().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["resolution"], "unresolved");
+    assert_eq!(
+        original_bytes(&calls[0]["site"], source, "main.cpp"),
+        "::outside()"
+    );
+    assert_eq!(report["summary"]["findings"], 2);
+    assert_eq!(report["findings"][0]["rule_id"], "bug.branch-clone");
+    assert_eq!(
+        original_bytes(&report["findings"][0], source, "main.cpp"),
+        "if (ready) { return 1; } else { return 1; }"
+    );
+    let guarded = &report["findings"][1];
+    assert_eq!(guarded["confidence"], "low");
+    assert_eq!(
+        original_bytes(guarded, source, "main.cpp"),
+        "if (ready) { return 3; } else { return 3; }"
+    );
+}
+
+#[test]
+fn modeled_standard_result_contracts_support_advisory_local_checks() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let source = r#"#include <expected>
+#include <optional>
+namespace api { std::expected<int, int> read(); }
+std::optional<int> load() {
+    auto result = api::read();
+    if (!result.has_value()) return std::nullopt;
+    return 1;
+}
+"#;
+    fs::write(dir.join("main.cpp"), source).unwrap();
+    let args = ["check", "--only=errors.lossy-conversion", "--format=json"];
+    let report = json(dir, &args, 0);
+    let finding = &report["findings"][0];
+    assert_eq!(finding["rule_id"], "errors.lossy-conversion", "{report}");
+    assert_eq!(finding["confidence"], "low");
+    assert_eq!(finding["blocking"], false);
+    assert_eq!(
+        original_bytes(finding, source, "main.cpp"),
+        "return std::nullopt;"
+    );
+    assert_eq!(report["coverage"]["partial_files"], 1);
+
+    let control = source.replace(
+        "std::expected<int, int> read()",
+        "std::optional<int> read()",
+    );
+    fs::write(dir.join("main.cpp"), control).unwrap();
+    assert_eq!(json(dir, &args, 0)["summary"]["findings"], 0);
+
+    let missing = source.replace("#include <expected>\n", "");
+    fs::write(dir.join("main.cpp"), missing).unwrap();
+    assert_eq!(json(dir, &args, 0)["summary"]["findings"], 0);
+}
+
+#[test]
+fn conditional_recovery_keeps_inactive_edges_and_waivers_out_of_the_report() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        r#"
+[[architecture.components]]
+name = "entry"
+paths = ["main.cpp"]
+[[architecture.components]]
+name = "dependency"
+paths = ["forbidden.hpp"]
+[[architecture.forbidden_edges]]
+from = "entry"
+to = "dependency"
+kinds = ["include"]
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("forbidden.hpp"), "int forbidden();\n").unwrap();
+    let source = r#"#i\
+f 0
+#include "forbidden.hpp"
+#en\
+dif
+#if 0\
+0
+#include "forbidden.hpp"
+#endif
+%:if 0
+#include "forbidden.hpp"
+%:endif
+#define ENABLED 1
+#define UNRELATED 1
+#if 2 > 1
+#un\
+def ENABLED
+#else
+#define MAYBE 1
+#endif
+#ifdef ENABLED
+// slopjeger-ignore-next-line[bug.branch-clone]:
+int excluded_first(bool b) { if (b) { return 1; } else { return 1; } }
+#endif
+#ifdef MAYBE
+int excluded_second(bool b) { if (b) { return 1; } else { return 1; } }
+#endif
+#if UNRELATED
+int unrelated(bool b) { if (b) { return 2; } else { return 2; } }
+#endif
+#if 2 > 1
+#include "defines.hpp"
+#endif
+#ifdef UNRELATED
+#include "forbidden.hpp"
+#endif
+#undef ENABLED
+#define ENABLED 1
+#ifdef ENABLED
+int restored(bool b) { if (b) { return 3; } else { return 3; } }
+#endif
+"#;
+    fs::write(dir.join("main.cpp"), source).unwrap();
+    fs::write(dir.join("defines.hpp"), "#undef UNRELATED\n").unwrap();
+    let report = json(
+        dir,
+        &[
+            "check",
+            "--only=architecture.forbidden-dependency,bug.branch-clone",
+            "--format=json",
+        ],
+        0,
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "{report}");
+    for (finding, value) in findings.iter().zip([2, 3]) {
+        assert_eq!(
+            original_bytes(finding, source, "main.cpp"),
+            format!("if (b) {{ return {value}; }} else {{ return {value}; }}")
+        );
+    }
+    assert!(report["project"]["edges"].is_null());
+    assert_eq!(report["errors"], serde_json::json!([]));
+}
+
+#[test]
+fn recovered_include_edges_are_independent_of_gap_order() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        r#"
+[architecture]
+cycle_kinds = ["include"]
+[[architecture.components]]
+name = "client"
+paths = ["bridge.hpp"]
+[[architecture.components]]
+name = "dependency"
+paths = ["forbidden.hpp"]
+[[architecture.forbidden_edges]]
+from = "client"
+to = "dependency"
+kinds = ["include"]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("forbidden.hpp"),
+        "#pragma once\n#ifdef FROM_MAIN\n#include \"bridge.hpp\"\n#endif\n",
+    )
+    .unwrap();
+    let args = [
+        "check",
+        "--only=architecture.forbidden-dependency",
+        "--format=json",
+    ];
+    let main = "#define FROM_MAIN 1\n#include \"bridge.hpp\"\n";
+    let gap = "#include \"unavailable.h\"\n";
+    let waiver = "// slopjeger-ignore-next-line[architecture.forbidden-dependency]: intentional";
+    for source in [format!("{gap}{main}"), format!("{main}{gap}")] {
+        fs::write(dir.join("main.cpp"), &source).unwrap();
+        for (opening, closing) in [("", ""), ("#if 1\n", "#endif\n")] {
+            for comment in ["", waiver] {
+                let bridge = format!(
+                    "#pragma once\n{opening}{comment}\n#include \"forbidden.hpp\"\n{closing}"
+                );
+                fs::write(dir.join("bridge.hpp"), &bridge).unwrap();
+                let report = json(dir, &args, 0);
+                assert_eq!(report["coverage"]["stages"]["recovered_index"], 1);
+                let edges = report["project"]["edges"].as_array().unwrap();
+                let nested: Vec<_> = edges
+                    .iter()
+                    .filter(|edge| edge["site"]["path"] == "bridge.hpp")
+                    .collect();
+                let [edge] = nested.as_slice() else {
+                    panic!("expected one nested edge for {source:?}\n{report}");
+                };
+                assert_eq!(edge["resolution"], "resolved");
+                assert_eq!(edge["target_path"], "forbidden.hpp");
+                assert_eq!(
+                    edge["contexts"],
+                    serde_json::json!(["bridge.hpp", "main.cpp"])
+                );
+                assert_eq!(
+                    original_bytes(&edge["site"], &bridge, "bridge.hpp"),
+                    "\"forbidden.hpp\""
+                );
+                let cycles = report["project"]["cycles"].as_array().unwrap();
+                assert_eq!(cycles.len(), 1, "{report}");
+                assert_eq!(cycles[0]["context"], "main.cpp");
+                if comment.is_empty() {
+                    assert_eq!(report["summary"]["findings"], 1, "{report}");
+                    assert_eq!(
+                        original_bytes(&report["findings"][0], &bridge, "bridge.hpp"),
+                        "\"forbidden.hpp\""
+                    );
+                } else {
+                    assert_eq!(report["findings"], serde_json::json!([]));
+                    let suppression = &report["suppressions"][0];
+                    assert_eq!(suppression["status"], "matched");
+                    assert_eq!(original_bytes(suppression, &bridge, "bridge.hpp"), waiver);
+                }
+            }
+        }
+        fs::write(
+            dir.join("bridge.hpp"),
+            "#pragma once\n#if 2 > 1\n#include \"forbidden.hpp\"\n#endif\n",
+        )
+        .unwrap();
+        let report = json(dir, &args, 0);
+        let edges = report["project"]["edges"].as_array().unwrap();
+        assert!(edges
+            .iter()
+            .all(|edge| edge["site"]["path"] != "bridge.hpp"));
+        assert!(report["project"]["cycles"].is_null());
+        assert_eq!(report["summary"]["findings"], 0);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn entry_globs_skip_unrelated_unreadable_directories_and_keep_include_context() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let inaccessible = dir.join("unrelated");
+    fs::create_dir(&inaccessible).unwrap();
+    fs::write(inaccessible.join("hidden.cpp"), SOURCE).unwrap();
+    fs::create_dir(dir.join("support")).unwrap();
+    let header = "[[nodiscard]] int read();\n";
+    fs::write(dir.join("support/api.hpp"), header).unwrap();
+    let source = "#include \"support/api.hpp\"\nvoid f() { ::read(); }\n";
+    fs::write(dir.join("main.cpp"), source).unwrap();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        "[scan]\nentry_paths = ['main.cpp']\n",
+    )
+    .unwrap();
+    let permissions = fs::metadata(&inaccessible).unwrap().permissions();
+    fs::set_permissions(&inaccessible, fs::Permissions::from_mode(0o000)).unwrap();
+    let output = cli(
+        dir,
+        &["check", "--only=errors.ignored-result", "--format=json"],
+    );
+    fs::set_permissions(&inaccessible, permissions).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["coverage"]["eligible_files"], 1);
+    let finding = &report["findings"][0];
+    assert_eq!(original_bytes(finding, source, "main.cpp"), "::read()");
+    let declaration = finding["related_locations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|site| site["role"] == "selected_declaration")
+        .unwrap();
+    assert_eq!(
+        original_bytes(declaration, header, "support/api.hpp"),
+        "[[nodiscard]] int read();"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn project_paths_that_resemble_mounts_supply_real_headers() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::create_dir_all(dir.join("@external:/0")).unwrap();
+    let header = "[[nodiscard]] int read();\n";
+    fs::write(dir.join("@external:/0/vector"), header).unwrap();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        "[frontend]\ninclude_paths = ['@external:/0']\n",
+    )
+    .unwrap();
+    let source = "#include <vector>\nvoid f() { ::read(); }\n";
+    fs::write(dir.join("main.cpp"), source).unwrap();
+    let report = json(
+        dir,
+        &["check", "--only=errors.ignored-result", "--format=json"],
+        0,
+    );
+    assert_eq!(report["coverage"]["complete"], true);
+    let finding = &report["findings"][0];
+    assert_eq!(original_bytes(finding, source, "main.cpp"), "::read()");
+    let declaration = finding["related_locations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|site| site["role"] == "selected_declaration")
+        .unwrap();
+    assert_eq!(
+        original_bytes(declaration, header, "@external:/0/vector"),
+        "[[nodiscard]] int read();"
+    );
+}
+
+#[test]
+fn project_header_spelling_shadows_the_standard_model() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::create_dir(dir.join("include")).unwrap();
+    let header = "namespace local { [[nodiscard]] int read(); }\n";
+    fs::write(dir.join("include/vector"), header).unwrap();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        "[frontend]\ninclude_paths = ['include']\n",
+    )
+    .unwrap();
+    let source = "#include <vector>\nvoid check() { local::read(); }\n";
+    fs::write(dir.join("main.cpp"), source).unwrap();
+    let report = json(
+        dir,
+        &["check", "--only=errors.ignored-result", "--format=json"],
+        0,
+    );
+    assert_eq!(report["coverage"]["eligible_files"], 1);
+    assert_eq!(report["coverage"]["complete"], true);
+    let finding = &report["findings"][0];
+    assert_eq!(finding["confidence"], "high");
+    let declaration = finding["related_locations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|site| site["role"] == "selected_declaration")
+        .unwrap();
+    assert_eq!(
+        original_bytes(declaration, header, "include/vector"),
+        "[[nodiscard]] int read();"
+    );
+}
+
+#[test]
+fn conventional_guards_skip_repeated_headers_and_respect_undef() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(dir.join("api.hpp"), "#ifndef API_HPP\n#define API_HPP\n#ifdef REINCLUDE\nnamespace api { [[nodiscard]] int ready(); }\n#endif\n#endif\n").unwrap();
+    let source = "#include \"api.hpp\"\n".repeat(270)
+        + "#undef API_HPP\n#define REINCLUDE 1\n#include \"api.hpp\"\nvoid check() { api::ready(); }\n";
+    fs::write(dir.join("main.cpp"), &source).unwrap();
+    let report = json(
+        dir,
+        &[
+            "check",
+            "main.cpp",
+            "--only=errors.ignored-result",
+            "--format=json",
+        ],
+        0,
+    );
+    assert_eq!(report["coverage"]["complete"], true);
+    assert_eq!(report["summary"]["findings"], 1);
+    assert_eq!(
+        original_bytes(&report["findings"][0], &source, "main.cpp"),
+        "api::ready()"
+    );
+}
+
+#[test]
+fn incomplete_preprocessing_keeps_provable_clone_candidates_advisory() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let first =
+        "#include \"unknown-sdk.h\"\nint first(int x) { int a = x + 1; a += x; return a * 2; }\n";
+    let second = "int second(int n) { int b = n + 1; b += n; return b * 2; }\n";
+    fs::write(dir.join("a.cpp"), first).unwrap();
+    fs::write(dir.join("b.cpp"), second).unwrap();
+    let args = ["check", "--only=design.duplicate-body", "--format=json"];
+    let report = json(dir, &args, 0);
+    assert_eq!(report["coverage"]["stages"]["project_index"], 2);
+    assert_eq!(report["coverage"]["stages"]["recovered_index"], 1);
+    assert_eq!(report["summary"]["findings"], 1);
+    let finding = &report["findings"][0];
+    assert_eq!(finding["rule_id"], "design.duplicate-body");
+    assert_eq!(finding["confidence"], "low");
+    assert_eq!(finding["blocking"], false);
+    assert_eq!(original_bytes(finding, first, "a.cpp"), "int first(int x)");
+    assert_eq!(
+        original_bytes(&finding["related_locations"][0], second, "b.cpp"),
+        "int second(int n)"
+    );
+
+    fs::write(dir.join("b.cpp"), second.replace("* 2", "* 3")).unwrap();
+    assert_eq!(json(dir, &args, 0)["summary"]["findings"], 0);
+}
+
+#[test]
+fn configured_external_headers_are_inputs_without_becoming_scan_entries() {
+    let root = TempDir::new().unwrap();
+    let headers = TempDir::new().unwrap();
+    let dir = root.path();
+    let first = headers.path().join("first");
+    let later = headers.path().join("later");
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&later).unwrap();
+    let external_header = "#pragma GCC system_header\n#include \"detail\"\n";
+    fs::write(first.join("api"), external_header).unwrap();
+    fs::write(first.join("detail"), LOSSY_HEADER).unwrap();
+    fs::write(later.join("api"), "#error wrong include search order\n").unwrap();
+    fs::write(first.join("outside.cpp"), SOURCE).unwrap();
+
+    let source = LOSSY_SOURCE.replace("<api.hpp>", "<bridge.hpp>");
+    fs::create_dir(dir.join("include")).unwrap();
+    fs::write(dir.join("include/bridge.hpp"), "#include <api>\n").unwrap();
+    fs::write(dir.join("main.cpp"), &source).unwrap();
+    fs::write(dir.join("control.cpp"), format!("#undef FEATURE\n{source}")).unwrap();
+    fs::write(dir.join("unrelated.cpp"), "int unrelated() { return 1; }\n").unwrap();
+    let configured_path = serde_json::to_string(first.to_str().unwrap()).unwrap();
+    fs::write(
+        dir.join(".slopjeger.toml"),
+        format!(
+            "[scan]\nentry_paths = ['control.cpp', 'main.cpp', 'unrelated.cpp']\n{LOSSY_CONFIG}\nexternal_include_paths = [{configured_path}]\n"
+        ),
+    )
+    .unwrap();
+    let args = [
+        "check",
+        "--only=errors.lossy-conversion",
+        "--format=json",
+        "--external-include-path",
+        later.to_str().unwrap(),
+    ];
+    let report = json(dir, &args, 0);
+    assert_eq!(report["coverage"]["eligible_files"], 3);
+    assert_eq!(report["coverage"]["analyzed_files"], 3);
+    assert_eq!(report["summary"]["findings"], 1);
+    let finding = &report["findings"][0];
+    assert_eq!(
+        original_bytes(finding, &source, "main.cpp"),
+        "return std::nullopt;"
+    );
+    let locations = finding["related_locations"].as_array().unwrap();
+    let declaration = locations
+        .iter()
+        .find(|site| site["role"] == "selected_declaration")
+        .unwrap();
+    assert_eq!(
+        original_bytes(declaration, LOSSY_HEADER, "@external:/0/detail"),
+        "std::expected<Value, Error> open(Path const&, int = 0);"
+    );
+    let mut sarif_args = args;
+    sarif_args[2] = "--format=sarif";
+    let sarif = json(dir, &sarif_args, 0);
+    let run = &sarif["runs"][0];
+    let related = run["results"][0]["relatedLocations"].as_array().unwrap();
+    assert!(related.iter().any(|site| {
+        site["physicalLocation"]["artifactLocation"]
+            == serde_json::json!({"uri": "detail", "uriBaseId": "%EXTERNAL_INCLUDE_0%"})
+    }));
+    assert!(run["originalUriBaseIds"]["%EXTERNAL_INCLUDE_0%"]["uri"]
+        .as_str()
+        .unwrap()
+        .ends_with("/first/"));
+
+    let baseline_args = [&args[..], &["--write-baseline=baseline.json"]].concat();
+    assert_eq!(json(dir, &baseline_args, 0)["mode"], "baseline_write");
+    let baseline_args = [&args[..], &["--baseline=baseline.json"]].concat();
+    let report = json(dir, &baseline_args, 0);
+    assert_eq!(report["comparison"]["counts"]["baselined"], 1);
+    assert_eq!(report["summary"]["findings"], 0);
+
+    fs::remove_file(first.join("detail")).unwrap();
+    let report = json(dir, &args, 0);
+    assert_eq!(report["coverage"]["analyzed_files"], 1);
+    assert_eq!(report["summary"]["findings"], 0);
+    let issue = &report["coverage"]["issues"][0];
+    assert_eq!(issue["reason"], "missing_include");
+    assert_eq!(
+        original_bytes(&issue["location"], external_header, "@external:/0/api"),
+        "\"detail\""
+    );
+
+    fs::write(dir.join("detail.hpp"), LOSSY_HEADER).unwrap();
+    fs::write(first.join("api"), "#include \"../../detail.hpp\"\n").unwrap();
+    let report = json(dir, &args, 0);
+    assert_eq!(report["summary"]["findings"], 0);
+    assert_eq!(
+        report["coverage"]["issues"][0]["reason"],
+        "unsupported_include"
+    );
 }
 
 #[test]
@@ -1058,7 +1905,7 @@ fn all_ten_local_rules_share_a_standalone_scan() {
     }
     fs::copy(source.join("policy.toml"), dir.join(".slopjeger.toml")).unwrap();
     let only = format!("--only={M1C_RULES}");
-    let args = ["check", ".", &only, "--format=json", "--strict-coverage"];
+    let args = ["check", ".", &only, "--format=json"];
     let report = json(dir, &args, 0);
     assert_eq!(report["coverage"]["complete"], true);
     assert_eq!(report["coverage"]["stages"]["raw_parse"], 3);
@@ -1085,15 +1932,11 @@ fn all_ten_local_rules_share_a_standalone_scan() {
     assert_eq!(serial.stdout, parallel.stdout);
     assert!(parallel.status.success());
 
-    let syntax = json(
-        dir,
-        &["check", ".", "--format=json", "--strict-coverage"],
-        0,
-    );
+    let syntax = json(dir, &["check", ".", "--format=json"], 0);
     assert_eq!(syntax["coverage"]["stages"]["preprocessing"], 0);
     assert_eq!(syntax["summary"]["findings"], 5);
 
-    let limited = json(dir, &[&args[..], &["--max-file-bytes=256"]].concat(), 2);
+    let limited = json(dir, &[&args[..], &["--max-file-bytes=256"]].concat(), 0);
     assert_eq!(limited["coverage"]["skipped_files"], 2);
     assert_eq!(limited["summary"]["skip_reasons"]["file_byte_limit"], 2);
     assert_eq!(limited["summary"]["findings"], 1);
@@ -1334,14 +2177,9 @@ fn convention_peer_thresholds_exclude_the_outlier_declarations_and_adapters() {
     );
     let partial = cli(
         &fixture,
-        &[
-            "conventions",
-            "operations.cpp",
-            "--strict-coverage",
-            "--format=json",
-        ],
+        &["conventions", "operations.cpp", "--format=json"],
     );
-    assert_eq!(partial.status.code(), Some(2));
+    assert!(partial.status.success());
     assert_eq!(
         partial.stdout,
         include_bytes!("fixtures/golden/project-conventions-incomplete.json")
@@ -1417,7 +2255,6 @@ kinds=["direct_call"]
     let args = [
         "check",
         "--only=architecture.forbidden-dependency",
-        "--strict-coverage",
         "--format=json",
     ];
     let report = json(dir, &args, 0);
@@ -1510,7 +2347,6 @@ kinds = ["direct_call"]
         &[
             "check",
             "--only=architecture.forbidden-dependency",
-            "--strict-coverage",
             "--format=json",
         ],
         0,
@@ -1583,10 +2419,9 @@ paths = ["c.hpp"]
             "check",
             "a.cpp",
             "--only=architecture.forbidden-dependency",
-            "--strict-coverage",
             "--format=json",
         ],
-        2,
+        0,
     );
     assert_eq!(report["coverage"]["partial_files"], 1);
     let issue = &report["coverage"]["issues"][0];
@@ -1618,18 +2453,13 @@ int nested_body(int value) {
     return result * 3;
 }
 "#;
-    let args = [
-        "check",
-        "--only=design.duplicate-body",
-        "--strict-coverage",
-        "--format=json",
-    ];
+    let args = ["check", "--only=design.duplicate-body", "--format=json"];
     fs::write(
         dir.join("main.cpp"),
         format!("namespace lib {{ int f(int); int f(char); }}\n{candidates}"),
     )
     .unwrap();
-    let report = json(dir, &args, 2);
+    let report = json(dir, &args, 0);
     let issues = report["coverage"]["issues"].as_array().unwrap();
     assert_eq!(issues.len(), 2);
     for (issue, spelling) in issues.iter().zip(["::lib::f(value)", "::lib::f(input)"]) {
@@ -1664,10 +2494,9 @@ fn project_review_contextual_edge_gaps_belong_to_the_entry_that_activated_them()
     let args = [
         "check",
         "--only=architecture.forbidden-dependency",
-        "--strict-coverage",
         "--format=json",
     ];
-    let report = json(dir, &args, 2);
+    let report = json(dir, &args, 0);
     assert_eq!(report["coverage"]["analyzed_files"], 1);
     assert_eq!(report["coverage"]["partial_files"], 1);
     let issue = &report["coverage"]["issues"][0];
@@ -1690,12 +2519,7 @@ fn project_review_clone_preprocessing_skips_test_entries_but_respects_production
     .unwrap();
     fs::write(dir.join("test.cpp"), "#include <gtest/gtest.h>\n").unwrap();
     fs::write(dir.join("main.cpp"), "int f() { return 0; }\n").unwrap();
-    let args = [
-        "check",
-        "--only=design.duplicate-body",
-        "--strict-coverage",
-        "--format=json",
-    ];
+    let args = ["check", "--only=design.duplicate-body", "--format=json"];
     let report = json(dir, &args, 0);
     assert_eq!(report["coverage"]["analyzed_files"], 2);
     assert_eq!(report["coverage"]["stages"]["preprocessing"], 1);
@@ -1706,16 +2530,15 @@ fn project_review_clone_preprocessing_skips_test_entries_but_respects_production
         &[
             "check",
             "--only=design.duplicate-body,architecture.forbidden-dependency",
-            "--strict-coverage",
             "--format=json",
         ],
-        2,
+        0,
     );
     assert_eq!(graph["coverage"]["stages"]["preprocessing"], 2);
     assert_eq!(graph["coverage"]["issues"][0]["path"], "test.cpp");
 
     fs::write(dir.join("main.cpp"), "#include \"test.cpp\"\n").unwrap();
-    let report = json(dir, &args, 2);
+    let report = json(dir, &args, 0);
     assert_eq!(report["coverage"]["stages"]["preprocessing"], 1);
     let issue = &report["coverage"]["issues"][0];
     assert_eq!(issue["path"], "main.cpp");
@@ -1790,7 +2613,6 @@ kinds = ["direct_call"]
     let args = [
         "check",
         "--only=architecture.forbidden-dependency",
-        "--strict-coverage",
         "--format=json",
     ];
     for (definition, findings) in [
@@ -1855,7 +2677,6 @@ kinds = ["direct_call"]
     let args = [
         "check",
         "--only=architecture.forbidden-dependency",
-        "--strict-coverage",
         "--format=json",
     ];
     let report = json(dir, &args, 0);
@@ -1911,7 +2732,6 @@ kinds = ["function_reference"]
             &[
                 "check",
                 "--only=architecture.forbidden-dependency",
-                "--strict-coverage",
                 "--format=json",
             ],
             0,
@@ -1929,12 +2749,7 @@ kinds = ["function_reference"]
 fn project_review_clone_lookup_accepts_global_unqualified_nullary_calls() {
     let root = TempDir::new().unwrap();
     let dir = root.path();
-    let args = [
-        "check",
-        "--only=design.duplicate-body",
-        "--strict-coverage",
-        "--format=json",
-    ];
+    let args = ["check", "--only=design.duplicate-body", "--format=json"];
     let source = "int run();\nint first() { int i = run(); i = i + 1; return i * 2; }\nint second() { int j = run(); j = j + 1; return j * 2; }\n";
     for contents in [source.to_owned(), source.replace("= run()", "= ::run()")] {
         fs::write(dir.join("main.cpp"), contents).unwrap();

@@ -24,7 +24,9 @@ blocking = false
 
 Exclusions and GoogleTest paths are case-sensitive root-relative globs using forward slashes. Match names as they appear on disk, including literal percent signs. `*` and `?` match within one path component. A whole-component `**` matches across directory levels. A match on a directory applies to its descendants. `.slopjegerignore` adds one exclusion glob per line and accepts blank lines and lines starting with `#`. The scanner skips `.git` and symbolic links encountered during discovery. Inventory counts a pruned directory once.
 
-The `minimal` profile selects branch clones, empty catches and chained comparisons. `default` is selected when no profile is specified. `default` and `strict` currently select all five syntax rules. Per-rule `enabled` settings override profile selection. `--only` replaces the enabled set. The registered rules are advisory, including when a rule has `blocking = true`. `--strict-coverage` returns 2 for eligible files with partial analysis or skipped input.
+Use `scan.entry_paths` to define the files eligible for standalone checks while keeping the rest of the source tree available for includes. Filesystem discovery visits directories that can contain a matching entry. It uses the same root-relative glob syntax. An empty list selects all otherwise eligible source files. `scan.exclude` and `.slopjegerignore` apply to both entry files and include lookup. Project checks use the configured entries as their project scope.
+
+The `minimal` profile selects branch clones, empty catches and chained comparisons. `default` is selected when no profile is specified. `default` and `strict` currently select all five syntax rules. Per-rule `enabled` settings override profile selection. `--only` replaces the enabled set. The registered rules are advisory, including when a rule has `blocking = true`.
 
 Use `profile = "default"` or `--profile default` when updating an explicit default-profile setting. Use the current IDs `errors.placeholder-success` and `design.duplicate-body` in rule settings, `--only`, inline suppressions and report filters. Findings from these two checks receive new fingerprints because their IDs are part of the fingerprint.
 
@@ -66,7 +68,11 @@ result_type = "void"
 contract = "logging"
 ```
 
-Quoted includes first search the including file's directory. Both include forms search `frontend.include_paths` in the listed order. Positional checks probe include paths as they encounter active directives. Paths stay inside the snapshot root and obey source exclusions and extensions. Defines accept `NAME` or `NAME=decimal` and apply separately to each selected entry. Both arrays are optional. Configured directories and system headers need to exist in the snapshot to participate in lookup.
+Quoted includes first search the including file's directory. Both include forms then search `frontend.include_paths` in the listed order inside the source tree, followed by `frontend.external_include_paths`. Use the latter for SDKs, generated headers or system include directories. Each external directory must be an absolute path without `..`. Repeat `--external-include-path /path/to/headers` to append directories from the command line. For a particular toolchain, pass its standard-library, target-specific and system include directories in the order the toolchain uses them.
+
+Project and external files can supply include context on demand without matching the entry file extensions. They share the ordinary preprocessing limits and path exclusions. The configured external directories apply to both sides of `--diff`. Use project-relative include paths for dependencies whose bytes should come from each Git revision. Defines accept `NAME` or `NAME=decimal` and apply separately to each selected entry.
+
+The frontend follows project headers in the analyzed revision. Known standard angle-bracket spellings use built-in library models or opaque dependency facts when no project header supplies that spelling. Missing dependencies and unsupported directives leave coverage gaps. The scanner continues through available code and skips conditional groups it cannot evaluate. Unsupported `#define`, `#undef`, and `#pragma pop_macro` directives leave the affected binding uncertain until it is established again. Skipped header bodies can make any binding uncertain. Provably inactive arms preserve existing macro facts. Findings that depend on recovered syntax or lookup are advisory.
 
 An exact function model includes the name, all parameter types and the result type. For `contract = "status"`, `success` is an integer for `int` status and `0` or `1` for `bool` status. For `contract = "logging"`, the result type is `void` and the entry omits `success`. The failure-path check recognizes calls such as `::telemetry::log_failure()` when the selected declaration has no parameters. Default arguments may perform work before logging. An unresolved configured logging call yields a coverage issue. The validator rejects conflicting contracts for the same normalized signature.
 
@@ -74,7 +80,7 @@ An exact function model includes the name, all parameter types and the result ty
 
 ## Project checks
 
-Enable project checks with `--only` or a per-rule policy. The default profiles keep these checks disabled. Project rules produce advisory findings. `errors.strategy-drift`, `architecture.new-component-cycle` and `design.duplicate-new-helper` require `--diff <revision>` and a project-wide selection for findings. A scope-limited request with `--strict-coverage` exits 2.
+Enable project checks with `--only` or a per-rule policy. The default profiles keep these checks disabled. Project rules produce advisory findings. `errors.strategy-drift`, `architecture.new-component-cycle` and `design.duplicate-new-helper` require `--diff <revision>` and a project-wide selection for findings.
 
 ```toml
 [rules."architecture.forbidden-dependency"]
@@ -113,7 +119,7 @@ Component and adapter paths use root-relative glob patterns. Forbidden edges are
 
 An error family lists exact qualified operation names and the paths defining them. Use comparable domain operations and leave ordinary accessors and predicates outside the list. The optional adapter patterns remove matching definitions from the cohort. Each outlier is evaluated against other operations. An ambiguous overload group contributes one unknown operation. Ratio thresholds must be at most one, with dominance above one half and known coverage above zero.
 
-To inspect a family, run `slopjeger conventions . --format json`. The command reads the same configuration and returns observed counts, supported peer evidence and advisory findings. Positional selections show incomplete cohorts and suppress outlier inference. A scope-limited review with `--strict-coverage` exits 2 when families are configured.
+To inspect a family, run `slopjeger conventions . --format json`. The command reads the same configuration and returns observed counts, supported peer evidence and advisory findings. Positional selections show incomplete cohorts and suppress outlier inference.
 
 Inline suppression should require a specific rule and reason, for example:
 

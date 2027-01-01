@@ -1,6 +1,6 @@
 // Adapts Pathologist's splice, literal and comment scanning.
 // Copyright (c) 2024 trace contributors. See LICENSE-Pathologist and THIRD_PARTY.md.
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -16,6 +16,32 @@ pub(super) enum Kind {
 pub(super) struct Token {
     pub kind: Kind,
     pub span: Range<usize>,
+}
+
+impl Token {
+    pub fn spelling<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let raw = &text[self.span.clone()];
+        let Some(start) = raw.find('\\') else {
+            return Cow::Borrowed(raw);
+        };
+        let mut logical = raw[..start].to_owned();
+        let mut rest = &raw[start..];
+        while !rest.is_empty() {
+            let end = splice_end(rest, 0);
+            if end > 0 {
+                rest = &rest[end..];
+            } else {
+                let ch = rest.chars().next().expect("nonempty token spelling");
+                logical.push(ch);
+                rest = &rest[ch.len_utf8()..];
+            }
+        }
+        Cow::Owned(logical)
+    }
+
+    pub fn is_directive_marker(&self, text: &str) -> bool {
+        self.kind == Kind::Punct && matches!(self.spelling(text).as_ref(), "#" | "%:")
+    }
 }
 
 pub(super) struct Line {
@@ -91,18 +117,23 @@ impl<'a> Lexer<'a> {
             self.first_splice = None;
             let kind = if matches!(ch, '<' | '"')
                 && matches!(tokens.as_slice(), [hash, keyword]
-                    if &self.text[hash.span.clone()] == "#"
-                        && &self.text[keyword.span.clone()] == "include")
+                    if hash.is_directive_marker(self.text)
+                        && keyword.spelling(self.text) == "include")
             {
                 self.header_name(if ch == '<' { '>' } else { '"' })
             } else {
                 self.token(ch)
             };
             let span = token_start..self.end;
-            // A split token needs multiple spelling slices. This first port
-            // supports continuations between directive tokens.
-            invalid |= kind == Kind::Invalid || self.first_splice.is_some_and(|at| at < span.end);
-            tokens.push(Token { kind, span });
+            let token = Token { kind, span };
+            // Directive names can be read logically without rewriting source tokens.
+            let split = self.first_splice.is_some_and(|at| at < token.span.end);
+            invalid |= kind == Kind::Invalid
+                || split
+                    && !(tokens.is_empty() && token.is_directive_marker(self.text)
+                        || matches!(tokens.as_slice(), [hash]
+                            if kind == Kind::Identifier && hash.is_directive_marker(self.text)));
+            tokens.push(token);
         }
         Some(Line {
             span: start..self.pos,
@@ -167,7 +198,7 @@ impl<'a> Lexer<'a> {
             }
             '%' if self.peek(0) == Some(':') => {
                 self.take();
-                Kind::Invalid
+                Kind::Punct
             }
             '?' if self.peek(0) == Some('?')
                 && self.peek(1).is_some_and(|c| "=/\'()!<>-".contains(c)) =>

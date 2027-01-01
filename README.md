@@ -51,7 +51,7 @@ include_paths = ["include"]
 enabled = true
 ```
 
-Reports show how many files were fully analyzed, partial, or skipped. Check coverage even when a report has zero findings. Advisory findings allow exit code `0`. Use `--strict-coverage` to make partial or skipped eligible files fail the run. [Reports and exit codes](docs/diagnostics.md)
+Text reports summarize how many files were fully analyzed, partial, or skipped. JSON and SARIF include coverage details by file. Completed checks with advisory findings or ordinary coverage limitations return exit code `0`. [Reports and exit codes](docs/diagnostics.md)
 
 ## Review a change
 

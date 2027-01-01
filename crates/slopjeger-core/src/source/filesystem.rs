@@ -307,6 +307,15 @@ impl FilesystemSnapshot {
 
 impl Snapshot for FilesystemSnapshot {
     fn inventory(&self, exclusions: &Exclusions, extensions: &[String]) -> io::Result<Inventory> {
+        self.inventory_selected(exclusions, extensions, None)
+    }
+
+    fn inventory_selected(
+        &self,
+        exclusions: &Exclusions,
+        extensions: &[String],
+        paths: Option<&Exclusions>,
+    ) -> io::Result<Inventory> {
         let mut inventory = Inventory::default();
         if let Some(paths) = &self.git_paths {
             let scopes: Vec<_> = self.scopes.iter().map(|scope| path_bytes(scope)).collect();
@@ -320,7 +329,12 @@ impl Snapshot for FilesystemSnapshot {
         }
         let mut pending = vec![PathBuf::new()];
         while let Some(path) = pending.pop() {
-            if !in_selection(&self.scopes, &path) || !self.may_allow_path(&path, true) {
+            if !in_selection(&self.scopes, &path)
+                || !self.may_allow_path(&path, true)
+                || paths.is_some_and(|paths| {
+                    !exclusions.matches(&path) && !paths.could_include_subtree(&path_bytes(&path))
+                })
+            {
                 continue;
             }
             if let Err(error) =
@@ -342,6 +356,9 @@ impl Snapshot for FilesystemSnapshot {
                 .as_ref()
                 .is_none_or(|path| reported.insert((path.clone(), error.subtree)))
         });
+        if let Some(paths) = paths {
+            inventory.retain_entries(paths);
+        }
         Ok(inventory)
     }
 
@@ -401,7 +418,9 @@ impl Snapshot for FilesystemSnapshot {
         }
         if metadata.is_dir() {
             Ok(Some(ContextPath::Directory))
-        } else if metadata.is_file() && source_extension(&path, extensions) {
+        } else if metadata.is_file()
+            && (extensions.is_empty() || source_extension(&path, extensions))
+        {
             Ok(Some(ContextPath::File(Box::new(SourceEntry {
                 path,
                 size: metadata.len(),

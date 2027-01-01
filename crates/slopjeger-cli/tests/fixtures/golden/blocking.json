@@ -2,11 +2,10 @@
   "schema_version": 1,
   "tool_version": "0.1.0",
   "mode": "check",
-  "config_digest": "dddbf4a8ea736359b199052f653811f3375e700716b16e5e5edf52b8e912634b",
+  "config_digest": "b3bc6be2eeed5fb557c39d5a7944823ead058bdf0a3ed75df8cbad1df01a92cc",
   "active_config": {
     "profile": "default",
     "fail_on": "warning",
-    "strict_coverage": false,
     "max_file_bytes": 4000000,
     "extensions": [
       "c",

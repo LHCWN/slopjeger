@@ -1,4 +1,6 @@
-//! Return contracts for selected function declarations.
+//! Models for selected external function and container contracts.
+pub(crate) mod containers;
+
 use crate::frontend::lookup::{canonical_type, SelectedCall, Signature};
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 

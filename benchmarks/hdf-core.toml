@@ -1,0 +1,27 @@
+[scan]
+cpp_standard = "c++14"
+
+[frontend]
+include_paths = ["framework/tools/hc-gen/src"]
+defines = ["OS_UNIX=1"]
+
+[architecture]
+cycle_kinds = ["include"]
+
+[[architecture.components]]
+name = "hcs-parser"
+paths = [
+    "framework/tools/hc-gen/src/ast.*",
+    "framework/tools/hc-gen/src/lexer.*",
+    "framework/tools/hc-gen/src/parser.*",
+    "framework/tools/hc-gen/src/token.*",
+]
+
+[[architecture.components]]
+name = "hcs-generator"
+paths = ["framework/tools/hc-gen/src/*_gen.*", "framework/tools/hc-gen/src/generator.h"]
+
+[[architecture.forbidden_edges]]
+from = "hcs-parser"
+to = "hcs-generator"
+kinds = ["include"]

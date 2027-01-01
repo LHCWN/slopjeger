@@ -34,6 +34,17 @@ pub(super) struct Segment {
 pub(super) struct Origins(Vec<Segment>);
 
 impl Origins {
+    pub(super) fn truncate(&mut self, end: usize) {
+        let keep = self.0.partition_point(|part| part.output.start < end);
+        self.0.truncate(keep);
+        if let Some(last) = self.0.last_mut().filter(|part| part.output.end > end) {
+            if let Some(spelling) = &mut last.origin.spelling {
+                spelling.bytes.end -= last.output.end - end;
+            }
+            last.output.end = end;
+        }
+    }
+
     pub fn push(&mut self, output: Range<usize>, origin: Origin) {
         if let Some(last) = self.0.last_mut() {
             if last.output.end == output.start && last.origin.expansion == origin.expansion {

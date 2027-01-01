@@ -1,0 +1,45 @@
+[scan]
+gtest_paths = ["test/unittest/call_container_test/**"]
+entry_paths = [
+    "frameworks/native/ability/ability_runtime/local_call_container.cpp",
+    "interfaces/inner_api/ability_manager/include/**",
+    "interfaces/kits/native/ability/ability_runtime/**",
+    "services/abilitymgr/include/**",
+    "services/abilitymgr/src/call_container.cpp",
+    "test/mock/services_abilitymgr_test/libs/aakit/include/**",
+    "test/mock/services_abilitymgr_test/libs/ability_scheduler_mock/**",
+    "test/unittest/call_container_test/**",
+]
+
+[frontend]
+include_paths = [
+    "services/abilitymgr/include",
+    "interfaces/inner_api/ability_manager/include",
+    "interfaces/kits/native/ability/ability_runtime",
+    "services/common/include",
+    "services/appdfr/include",
+    "interfaces/inner_api/app_manager/include",
+    "interfaces/inner_api/deps_wrapper/include",
+    "interfaces/kits/native/ability/native",
+    "test/mock/services_abilitymgr_test/libs/aakit/include",
+    "test/mock/services_abilitymgr_test/libs/ability_scheduler_mock",
+]
+
+[architecture]
+cycle_kinds = ["include"]
+
+[[architecture.components]]
+name = "ability-manager-service"
+paths = ["services/abilitymgr/**"]
+
+[[architecture.components]]
+name = "ability-sdk"
+paths = [
+    "frameworks/native/ability/ability_runtime/**",
+    "interfaces/kits/native/ability/ability_runtime/**",
+]
+
+[[architecture.forbidden_edges]]
+from = "ability-sdk"
+to = "ability-manager-service"
+kinds = ["include"]

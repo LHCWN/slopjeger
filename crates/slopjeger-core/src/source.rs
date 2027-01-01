@@ -1,8 +1,13 @@
 mod exclusions;
+mod external;
 mod filesystem;
 mod git;
 
 pub use exclusions::Exclusions;
+pub use external::external_header_location;
+pub(crate) use external::{
+    external_header_root, is_external_header_path, AnalysisInputs, ExternalHeaders,
+};
 pub use filesystem::FilesystemSnapshot;
 pub use git::{GitRevisionSnapshot, GitSnapshots};
 
@@ -208,6 +213,23 @@ pub struct Inventory {
     pub requires_context_probes: bool,
 }
 
+impl Inventory {
+    fn retain_entries(&mut self, paths: &Exclusions) {
+        self.files.retain(|entry| paths.includes(&entry.path));
+        self.unrepresentable
+            .retain(|entry| paths.includes_raw(&entry.path));
+        self.discovery_errors.retain(|error| {
+            error.path.as_ref().is_none_or(|path| {
+                if error.subtree {
+                    paths.could_include_subtree(path)
+                } else {
+                    paths.includes_raw(path)
+                }
+            })
+        });
+    }
+}
+
 /// An area where the provider could not determine all eligible source paths.
 #[derive(Clone, Debug)]
 pub struct DiscoveryError {
@@ -267,11 +289,29 @@ pub enum ContextPath {
 /// budgets. Implementations must keep reads within the snapshot namespace.
 pub trait Snapshot: Sync {
     fn inventory(&self, exclusions: &Exclusions, extensions: &[String]) -> io::Result<Inventory>;
+    /// Filter standalone entries while leaving include probes in the full namespace.
+    fn inventory_selected(
+        &self,
+        exclusions: &Exclusions,
+        extensions: &[String],
+        paths: Option<&Exclusions>,
+    ) -> io::Result<Inventory> {
+        let mut inventory = self.inventory(exclusions, extensions)?;
+        if let Some(paths) = paths {
+            inventory.retain_entries(paths);
+        }
+        Ok(inventory)
+    }
+    /// Whether a path belongs to the external mount namespace of this snapshot.
+    fn is_mount_path(&self, _path: &Path) -> bool {
+        false
+    }
     /// Whether includes need provider probes even in a project-wide scan.
     fn requires_context_probes(&self) -> bool {
         false
     }
-    /// Probe a root-relative include path under the scan's source policies.
+    /// Probe a root-relative include path. An empty extension list permits any
+    /// regular file in implementations that can look up paths directly.
     fn context_path(
         &self,
         path: &Path,
@@ -349,5 +389,34 @@ impl Snapshot for MemorySnapshot {
             .get(&entry.path)
             .cloned()
             .ok_or_else(|| io::Error::other("file is absent from the snapshot"))
+    }
+
+    fn context_path(
+        &self,
+        path: &Path,
+        exclusions: &Exclusions,
+        extensions: &[String],
+    ) -> io::Result<Option<ContextPath>> {
+        let path = relative_path(path)?;
+        if exclusions.includes(&path) {
+            return Ok(None);
+        }
+        if let Some(bytes) = self.files.get(&path) {
+            return Ok(
+                (extensions.is_empty() || source_extension(&path, extensions)).then(|| {
+                    ContextPath::File(Box::new(SourceEntry {
+                        path,
+                        size: bytes.len() as u64,
+                        metadata: None,
+                    }))
+                }),
+            );
+        }
+        Ok(self
+            .files
+            .range(path.clone()..)
+            .next()
+            .is_some_and(|(entry, _)| entry.starts_with(&path))
+            .then_some(ContextPath::Directory))
     }
 }

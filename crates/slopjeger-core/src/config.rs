@@ -76,12 +76,16 @@ struct Config {
 #[serde(default, deny_unknown_fields)]
 struct Frontend {
     include_paths: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    external_include_paths: Vec<String>,
     defines: Vec<String>,
 }
 
 impl Frontend {
     fn is_empty(&self) -> bool {
-        self.include_paths.is_empty() && self.defines.is_empty()
+        self.include_paths.is_empty()
+            && self.external_include_paths.is_empty()
+            && self.defines.is_empty()
     }
 }
 
@@ -125,6 +129,7 @@ enum FunctionContract {
 #[serde(default, deny_unknown_fields)]
 struct Scan {
     exclude: Vec<String>,
+    entry_paths: Vec<String>,
     cpp_standard: String,
     extensions: Vec<String>,
     max_file_bytes: u64,
@@ -135,6 +140,7 @@ impl Default for Scan {
     fn default() -> Self {
         Self {
             exclude: Vec::new(),
+            entry_paths: Vec::new(),
             cpp_standard: "unknown".into(),
             extensions: [
                 "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "ipp", "inl", "tpp",
@@ -167,18 +173,19 @@ pub struct Overrides {
     pub fail_on: Option<Severity>,
     pub only: Vec<String>,
     pub max_file_bytes: Option<u64>,
-    pub strict_coverage: bool,
+    pub external_include_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ActiveConfig {
     profile: Profile,
     pub(crate) fail_on: Severity,
-    pub(crate) strict_coverage: bool,
     pub(crate) max_file_bytes: u64,
     pub(crate) extensions: Vec<String>,
     cpp_standard: String,
     exclude: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    entry_paths: Vec<String>,
     gtest_paths: Vec<String>,
     pub(crate) rules: BTreeMap<&'static str, ActiveRule>,
     #[serde(skip_serializing_if = "Frontend::is_empty")]
@@ -200,14 +207,20 @@ impl ActiveConfig {
     pub fn rule_ids(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.rules.keys().copied()
     }
+
+    pub fn external_include_paths(&self) -> &[String] {
+        &self.frontend.external_include_paths
+    }
 }
 
 #[derive(Debug)]
 pub struct Settings {
     pub(crate) active: ActiveConfig,
     pub(crate) exclusions: Exclusions,
+    pub(crate) entry_paths: Option<Exclusions>,
     pub(crate) gtest_paths: Exclusions,
     pub(crate) context: Context,
+    pub(crate) external_include_paths: Vec<PathBuf>,
     pub(crate) registry: Registry,
     pub(crate) components: ArchitecturePaths,
     pub(crate) families: Vec<FamilyPaths>,
@@ -283,17 +296,52 @@ impl Settings {
         exclude.sort_unstable();
         exclude.dedup();
         let exclusions = Exclusions::new(&exclude)?;
+        let mut entry_paths = config.scan.entry_paths;
+        entry_paths.sort_unstable();
+        entry_paths.dedup();
+        let entry_matcher = if entry_paths.is_empty() {
+            None
+        } else {
+            Some(Exclusions::with_descendant_prefixes(&entry_paths)?)
+        };
         let mut gtest_paths = config.scan.gtest_paths;
         gtest_paths.sort_unstable();
         gtest_paths.dedup();
         let gtest_matcher = Exclusions::new(&gtest_paths)?;
         let mut frontend = config.frontend;
         frontend.defines.sort_unstable();
-        let paths = frontend
+        frontend
+            .external_include_paths
+            .extend(overrides.external_include_paths);
+        let external_include_paths = frontend
+            .external_include_paths
+            .iter()
+            .map(PathBuf::from)
+            .collect::<Vec<_>>();
+        if external_include_paths.iter().any(|path| {
+            !path.is_absolute()
+                || path
+                    .components()
+                    .any(|part| part == std::path::Component::ParentDir)
+        }) {
+            return Err(
+                "frontend.external_include_paths requires absolute directory paths without '..'"
+                    .into(),
+            );
+        }
+        let mut paths = frontend
             .include_paths
             .iter()
             .map(PathBuf::from)
             .collect::<Vec<_>>();
+        if !external_include_paths.is_empty()
+            && paths
+                .iter()
+                .any(|path| crate::source::is_external_header_path(path))
+        {
+            return Err("@external: is reserved when external include paths are configured".into());
+        }
+        paths.extend((0..external_include_paths.len()).map(crate::source::external_header_root));
         let context = Context::new(&paths, &frontend.defines)
             .map_err(|error| format!("frontend configuration: {error}"))?;
         let models = &config.models;
@@ -330,11 +378,11 @@ impl Settings {
             active: ActiveConfig {
                 profile,
                 fail_on: overrides.fail_on.unwrap_or(config.lint.fail_on),
-                strict_coverage: overrides.strict_coverage,
                 max_file_bytes,
                 extensions,
                 cpp_standard: config.scan.cpp_standard,
                 exclude,
+                entry_paths,
                 gtest_paths,
                 rules: enabled,
                 frontend,
@@ -343,8 +391,10 @@ impl Settings {
                 errors: config.errors,
             },
             exclusions,
+            entry_paths: entry_matcher,
             gtest_paths: gtest_matcher,
             context,
+            external_include_paths,
             registry,
             components,
             families,

@@ -40,8 +40,7 @@
             "tests.assertion-regression": {
               "blocking": false
             }
-          },
-          "strict_coverage": false
+          }
         },
         "comparison": {
           "base_coverage": {
@@ -107,7 +106,7 @@
             }
           ]
         },
-        "config_digest": "b5eb0b7c425430f249e2762a53b1f3db875520d0821200c94ce478596075a024",
+        "config_digest": "9d299942ca5ad0238db3cea1130c24fa6888570e9af0358ed33b0fcefcd74847",
         "coverage": {
           "analyzed_bytes": 95,
           "analyzed_files": 1,

@@ -26,15 +26,15 @@
     "config": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["profile", "fail_on", "strict_coverage", "max_file_bytes", "extensions", "cpp_standard", "exclude", "gtest_paths", "rules"],
+      "required": ["profile", "fail_on", "max_file_bytes", "extensions", "cpp_standard", "exclude", "gtest_paths", "rules"],
       "properties": {
         "profile": {"enum": ["minimal", "default", "strict"]},
         "fail_on": {"$ref": "#/$defs/severity"},
-        "strict_coverage": {"type": "boolean"},
         "max_file_bytes": {"type": "integer", "minimum": 1, "maximum": 4294967294},
         "extensions": {"$ref": "#/$defs/strings"},
         "cpp_standard": {"type": "string"},
         "exclude": {"$ref": "#/$defs/strings"},
+        "entry_paths": {"$ref": "#/$defs/strings"},
         "gtest_paths": {"$ref": "#/$defs/strings"},
         "frontend": {
           "type": "object",
@@ -42,6 +42,7 @@
           "required": ["include_paths", "defines"],
           "properties": {
             "include_paths": {"$ref": "#/$defs/strings"},
+            "external_include_paths": {"$ref": "#/$defs/strings"},
             "defines": {"$ref": "#/$defs/strings"}
           }
         },
@@ -170,6 +171,16 @@
         "internal_entry": {"type": "string"}
       }
     },
+    "observed_declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "site", "definition"],
+      "properties": {
+        "name": {"type": "string"},
+        "site": {"$ref": "#/$defs/location"},
+        "definition": {"type": "boolean"}
+      }
+    },
     "edge": {
       "type": "object",
       "additionalProperties": false,
@@ -229,6 +240,7 @@
       "properties": {
         "complete": {"type": "boolean"},
         "declarations": {"type": "array", "items": {"$ref": "#/$defs/declaration"}},
+        "observed_declarations": {"type": "array", "items": {"$ref": "#/$defs/observed_declaration"}},
         "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}},
         "cycles": {"type": "array", "items": {"$ref": "#/$defs/cycle"}},
         "cohorts": {"type": "array", "items": {"$ref": "#/$defs/cohort"}}
@@ -273,7 +285,7 @@
               "path": {"type": "string"},
               "reason": {"enum": [
                 "file_byte_limit", "invalid_utf8", "read_failed", "parser_unavailable", "parse_error", "conditional_source", "unsupported_git_path", "source_discovery_failed",
-                "missing_preprocess_entry", "missing_include", "unsupported_include", "include_read_failed", "invalid_include_utf8",
+                "missing_preprocess_entry", "missing_include", "modeled_standard_header", "unsupported_include", "include_read_failed", "invalid_include_utf8",
                 "unsupported_preprocess_source", "unsupported_directive", "invalid_conditional", "unsupported_condition", "unsupported_macro",
                 "preprocess_file_byte_limit", "preprocess_input_byte_limit", "preprocess_output_byte_limit", "include_depth_limit",
                 "include_file_visit_limit", "macro_expansion_limit", "unmapped_semantic_origin", "unresolved_return_contract",
@@ -293,6 +305,7 @@
             "raw_parse": {"$ref": "#/$defs/count"},
             "preprocessing": {"$ref": "#/$defs/count"},
             "project_index": {"$ref": "#/$defs/count"},
+            "recovered_index": {"$ref": "#/$defs/count"},
             "git": {"$ref": "#/$defs/count"}
           }
         }
@@ -325,7 +338,7 @@
       "properties": {
         "path": {"type": "string"},
         "range": {"$ref": "#/$defs/range"},
-        "role": {"enum": ["binding", "failure_guard", "call", "selected_declaration", "macro_invocation", "macro_replacement", "catch_handler", "logging_call", "error_return", "nodiscard_attribute", "stub_marker", "selected_definition", "clone_member", "convention_peer", "cycle_edge", "original_helper", "previous_contract", "previous_assertion"]}
+        "role": {"enum": ["binding", "failure_guard", "call", "selected_declaration", "macro_invocation", "macro_replacement", "catch_handler", "logging_call", "error_return", "nodiscard_attribute", "stub_marker", "selected_definition", "clone_member", "convention_peer", "cycle_edge", "original_helper", "previous_contract", "previous_assertion", "iterator_acquisition", "invalidating_call"]}
       }
     },
     "finding": {

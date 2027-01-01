@@ -1,4 +1,5 @@
 mod failure_paths;
+mod iterators;
 mod local;
 mod lossy_conversion;
 mod result_use;
@@ -150,6 +151,20 @@ static RULES: &[Rule] = &[
         minimal: false,
         local: None,
         syntax: Some(SyntaxRule { node_kind: "call_expression", observe: syntax::trivial_assertion }),
+    },
+    Rule {
+        id: "bug.invalidated-iterator",
+        version: 1,
+        title: "Use of an invalidated standard-container iterator",
+        description: "This iterator is used after a container operation invalidates it.",
+        evidence: &[],
+        suggestion: "Acquire a fresh iterator after the mutation. For erase, use its returned iterator where applicable.",
+        legitimate_if: "Review whether the real code reacquires the iterator or uses a different container.",
+        severity: Severity::Warning,
+        gate_eligible: false,
+        minimal: false,
+        syntax: None,
+        local: Some(iterators::observe),
     },
     Rule {
         id: "errors.lossy-conversion",

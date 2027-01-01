@@ -15,6 +15,7 @@ pub(super) struct Body {
     pub bytes: Vec<u8>,
     pub name: String,
     pub stable: bool,
+    pub recovered: bool,
 }
 
 pub(super) fn normalize<'tree>(
@@ -165,6 +166,7 @@ pub(super) fn normalize<'tree>(
             bytes: tokens,
             name: signature.name.clone(),
             stable: false,
+            recovered: false,
         }),
     })
 }
@@ -187,11 +189,13 @@ pub(super) fn groups<'a>(
             .or_default()
             .entry(body.bytes.as_slice())
             .or_default()
-            .push(&body.site);
+            .push(body);
     }
     let mut findings = Vec::new();
     for (hash, verified) in buckets {
-        for mut sites in verified.into_values() {
+        for bodies in verified.into_values() {
+            let recovered = bodies.iter().any(|body| body.recovered);
+            let mut sites: Vec<_> = bodies.into_iter().map(|body| &body.site).collect();
             sites.sort_unstable();
             sites.dedup();
             if sites.len() > 1 {
@@ -208,7 +212,7 @@ pub(super) fn groups<'a>(
                         .take(MAX_WITNESSES)
                         .map(|site| role(site, "clone_member"))
                         .collect(),
-                    "high",
+                    if recovered { "low" } else { "high" },
                 ));
             }
         }
@@ -232,6 +236,7 @@ mod tests {
             bytes: bytes.to_vec(),
             name: String::new(),
             stable: false,
+            recovered: false,
         };
         let bodies = [
             body("a.cpp", b"one"),

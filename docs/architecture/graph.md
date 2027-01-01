@@ -8,6 +8,8 @@ The [project index](../../crates/slopjeger-core/src/project.rs) freezes supporte
 
 The graph uses active literal include events, selected direct calls, address-of uses of qualified functions such as `&api::run` and `&::api::run`, and resolved record types in function signatures. Each edge carries its original source location and observed entry contexts. When a forwarding macro supplies a use, the graph preserves its invocation and replacement as separate locations. Candidate and unresolved edges are available for review and excluded from policy projection. Header content contributes edges observed in each entry.
 
+When preprocessing recovers from missing or unsupported dependency input, the index keeps the entry's original declaration spellings and unresolved call observations. A literal include with a resolved path stays verified when its directive is confirmed active in that translation unit. This applies to nested includes and includes inside a branch whose condition is known to hold. The recovered declarations stay outside cross-entry symbol resolution. Body comparisons can use recovered syntax for advisory findings when their normalized evidence is available.
+
 A cycle witness comes from one observed translation unit or from independently analyzed entry edges with no conditional-arm or macro provenance. Its ordered edges form a closed path through configured components. Strongly connected components yield one deterministic witness per projection and context. Project inference uses the current snapshot and configured preprocessing inputs. [M2 validation](../validation/M2.md)
 
 ## Dependency graph: first-class and practical

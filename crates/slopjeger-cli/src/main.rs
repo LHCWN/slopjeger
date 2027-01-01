@@ -61,12 +61,12 @@ struct Check {
     /// Set the severity threshold for gate-eligible findings.
     #[arg(long)]
     fail_on: Option<Severity>,
-    /// Fail when any eligible file is only partially analyzed or skipped.
-    #[arg(long)]
-    strict_coverage: bool,
     /// Maximum bytes per eligible file.
     #[arg(long)]
     max_file_bytes: Option<u64>,
+    /// Append an absolute directory to the external header search order.
+    #[arg(long = "external-include-path")]
+    external_include_paths: Vec<String>,
     /// Number of parser workers (1–32).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=MAX_WORKERS as i64))]
     workers: u32,
@@ -91,9 +91,9 @@ struct Conventions {
     /// Select the report format.
     #[arg(long, value_enum, default_value = "text")]
     format: Format,
-    /// Fail when a configured family cannot be reviewed across the full scope.
-    #[arg(long)]
-    strict_coverage: bool,
+    /// Append an absolute directory to the external header search order.
+    #[arg(long = "external-include-path")]
+    external_include_paths: Vec<String>,
     /// Number of parser workers (1–32).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=MAX_WORKERS as i64))]
     workers: u32,
@@ -143,8 +143,8 @@ fn run() -> io::Result<u8> {
                 only: vec!["errors.inconsistent-strategy".into()],
                 profile: None,
                 fail_on: None,
-                strict_coverage: request.strict_coverage,
                 max_file_bytes: None,
+                external_include_paths: request.external_include_paths,
                 workers: request.workers,
                 diff: None,
                 baseline: None,
@@ -261,7 +261,7 @@ fn prepare(request: &Check) -> Result<(FilesystemSnapshot, Settings), (&'static 
             fail_on: request.fail_on,
             only: request.only.clone(),
             max_file_bytes: request.max_file_bytes,
-            strict_coverage: request.strict_coverage,
+            external_include_paths: request.external_include_paths.clone(),
         },
     )
     .map_err(|error| ("invalid_configuration", error))?;

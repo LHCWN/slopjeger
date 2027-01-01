@@ -3,7 +3,7 @@ use slopjeger_core::comparison::{Group, State};
 use slopjeger_core::config::Severity;
 use slopjeger_core::diagnostic::{Finding, Location, Report, ReportError};
 use slopjeger_core::rules;
-use slopjeger_core::source::SourceRange;
+use slopjeger_core::source::{external_header_location, SourceRange};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -13,6 +13,10 @@ const SCHEMA: &str =
 const ROOT_ID: &str = "%SRCROOT%";
 
 pub(super) fn log(report: &Report, root: Option<&Path>) -> Value {
+    let external_roots = report
+        .active_config
+        .as_ref()
+        .map_or(&[][..], |config| config.external_include_paths());
     let mut ids = BTreeSet::new();
     if let Some(config) = &report.active_config {
         ids.extend(config.rule_ids());
@@ -48,19 +52,20 @@ pub(super) fn log(report: &Report, root: Option<&Path>) -> Value {
                 indices[finding.rule_id],
                 revision,
                 groups.get(finding.fingerprint.as_str()).copied(),
+                external_roots.len(),
             )
         })
         .collect();
     let notifications: Vec<_> = report
         .errors
         .iter()
-        .map(|error| notification(error, None))
+        .map(|error| notification(error, None, external_roots.len()))
         .chain(
             report
                 .comparison
                 .iter()
                 .flat_map(|audit| &audit.base_errors)
-                .map(|error| notification(error, revision)),
+                .map(|error| notification(error, revision, external_roots.len())),
         )
         .collect();
     let mut invocation = json!({
@@ -96,8 +101,18 @@ pub(super) fn log(report: &Report, root: Option<&Path>) -> Value {
             },
         }],
     });
+    let mut base_ids = serde_json::Map::new();
     if let Some(root) = root {
-        log["runs"][0]["originalUriBaseIds"] = json!({ ROOT_ID: { "uri": root_uri(root) } });
+        base_ids.insert(ROOT_ID.into(), json!({ "uri": root_uri(root) }));
+    }
+    for (index, path) in external_roots.iter().enumerate() {
+        base_ids.insert(
+            external_base_id(index),
+            json!({ "uri": root_uri(Path::new(path)) }),
+        );
+    }
+    if !base_ids.is_empty() {
+        log["runs"][0]["originalUriBaseIds"] = Value::Object(base_ids);
     }
     log
 }
@@ -124,13 +139,19 @@ fn level(severity: Severity) -> &'static str {
     }
 }
 
-fn result(finding: &Finding, index: usize, revision: Option<&str>, group: Option<&Group>) -> Value {
+fn result(
+    finding: &Finding,
+    index: usize,
+    revision: Option<&str>,
+    group: Option<&Group>,
+    external_count: usize,
+) -> Value {
     let mut result = json!({
         "ruleId": finding.rule_id,
         "ruleIndex": index,
         "level": level(finding.severity),
         "message": { "text": finding.message },
-        "locations": [physical(&finding.path, &finding.range, None)],
+        "locations": [physical(&finding.path, &finding.range, None, external_count)],
         "fingerprints": { "slopjegerRange/v1": finding.fingerprint },
         "properties": {
             "rule_version": finding.rule_version,
@@ -153,7 +174,7 @@ fn result(finding: &Finding, index: usize, revision: Option<&str>, group: Option
         )
         .enumerate()
         .map(|(index, (location, revision))| {
-            let mut related = location_value(location, revision);
+            let mut related = location_value(location, revision, external_count);
             related["id"] = json!(index + 1);
             related
         })
@@ -173,14 +194,14 @@ fn result(finding: &Finding, index: usize, revision: Option<&str>, group: Option
     result
 }
 
-fn notification(error: &ReportError, revision: Option<&str>) -> Value {
+fn notification(error: &ReportError, revision: Option<&str>, external_count: usize) -> Value {
     let mut note = json!({
         "descriptor": { "id": error.code },
         "level": "error",
         "message": { "text": error.message },
     });
     if let Some(location) = &error.location {
-        note["locations"] = json!([location_value(location, revision)]);
+        note["locations"] = json!([location_value(location, revision, external_count)]);
     }
     if let Some(revision) = revision {
         note["properties"] = json!({ "base_revision": revision });
@@ -188,20 +209,35 @@ fn notification(error: &ReportError, revision: Option<&str>) -> Value {
     note
 }
 
-fn location_value(location: &Location, revision: Option<&str>) -> Value {
-    let mut result = physical(&location.path, &location.range, revision);
+fn location_value(location: &Location, revision: Option<&str>, external_count: usize) -> Value {
+    let mut result = physical(&location.path, &location.range, revision, external_count);
     if let Some(role) = location.role {
         result["message"] = json!({ "text": role.replace('_', " ") });
     }
     result
 }
 
-fn physical(path: &str, range: &SourceRange, revision: Option<&str>) -> Value {
-    // Report paths already escape literal percent signs and raw path bytes.
-    let encoded = uri_path(path.as_bytes(), true);
-    let artifact = match revision {
-        Some(revision) => json!({ "uri": format!("git://base/{revision}/{encoded}") }),
-        None => json!({ "uri": encoded, "uriBaseId": ROOT_ID }),
+fn external_base_id(index: usize) -> String {
+    format!("%EXTERNAL_INCLUDE_{index}%")
+}
+
+fn physical(
+    path: &str,
+    range: &SourceRange,
+    revision: Option<&str>,
+    external_count: usize,
+) -> Value {
+    let artifact = if let Some((index, header)) =
+        external_header_location(path).filter(|(index, _)| *index < external_count)
+    {
+        json!({ "uri": uri_path(header.as_bytes(), true), "uriBaseId": external_base_id(index) })
+    } else {
+        // Report paths already escape literal percent signs and raw path bytes.
+        let encoded = uri_path(path.as_bytes(), true);
+        match revision {
+            Some(revision) => json!({ "uri": format!("git://base/{revision}/{encoded}") }),
+            None => json!({ "uri": encoded, "uriBaseId": ROOT_ID }),
+        }
     };
     let mut location = json!({
         "physicalLocation": {

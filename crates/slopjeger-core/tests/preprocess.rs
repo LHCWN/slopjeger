@@ -439,7 +439,7 @@ fn unsupported_input_cannot_establish_a_definite_context() {
         ("#if 1\nint n;\n", CoverageReason::InvalidConditional),
         (
             "#if 0\n#en\\\ndif\n#else\nint n;\n#endif\n",
-            CoverageReason::UnsupportedDirective,
+            CoverageReason::InvalidConditional,
         ),
         (
             "#define M(x) ns::f(x ## x)\nvoid h() { M(v); }\n",

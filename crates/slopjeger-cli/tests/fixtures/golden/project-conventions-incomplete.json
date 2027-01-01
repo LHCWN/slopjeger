@@ -2,11 +2,10 @@
   "schema_version": 1,
   "tool_version": "0.1.0",
   "mode": "conventions",
-  "config_digest": "07a72276aeffff032566faf8822d4c4ca9732ab872d4e351b4fbf6d0685c9733",
+  "config_digest": "492319d3048c72fc93c1c6087e9f78707906eee26d5eb014709cb2290b5b4040",
   "active_config": {
     "profile": "default",
     "fail_on": "warning",
-    "strict_coverage": true,
     "max_file_bytes": 4000000,
     "extensions": [
       "c",
@@ -115,20 +114,14 @@
   },
   "findings": [],
   "suppressions": [],
-  "errors": [
-    {
-      "code": "strict_coverage",
-      "message": "strict coverage requires every eligible file to be fully analyzed",
-      "location": null
-    }
-  ],
+  "errors": [],
   "summary": {
     "findings": 0,
     "blocking_findings": 0,
     "suppressed_findings": 0,
     "stale_suppressions": 0,
     "skip_reasons": {},
-    "exit_code": 2
+    "exit_code": 0
   },
   "project": {
     "complete": false,

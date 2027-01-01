@@ -31,11 +31,11 @@ demo="$(mktemp -d)"
 cp "$fixture/api.hpp" "$fixture/main.cpp" "$fixture/gtest.cpp" "$demo/"
 cp "$fixture/policy.toml" "$demo/.slopjeger.toml"
 rule_ids="bug.branch-clone,bug.empty-catch,bug.chained-comparison,simplify.redundant-return,tests.trivial-assertion,errors.lossy-conversion,errors.failure-as-success,errors.mixed-domain-channels,errors.ignored-result,errors.placeholder-success"
-(cd "$demo" && env -i PATH= "$binary" check . --only "$rule_ids" --strict-coverage --format json) > "$demo/report.json"
+(cd "$demo" && env -i PATH= "$binary" check . --only "$rule_ids" --format json) > "$demo/report.json"
 cmp "$demo/report.json" "$golden"
 ```
 
-The command exits 0 with ten advisory findings and three fully analyzed files. With the default profile it reports five syntax findings with zero preprocessing runs. With all checks and `--max-file-bytes=256 --strict-coverage`, two files are skipped and the command exits 2. The GoogleTest fixture remains eligible and produces its finding. [Expected report](../../crates/slopjeger-cli/tests/fixtures/golden/local-rules.json)
+The command exits 0 with ten advisory findings and three fully analyzed files. With the default profile it reports five syntax findings with zero preprocessing runs. With all checks and `--max-file-bytes=256`, two files are skipped and the command exits 0. The GoogleTest fixture remains eligible and produces its finding. [Expected report](../../crates/slopjeger-cli/tests/fixtures/golden/local-rules.json)
 
 ## Cold process baseline
 
@@ -66,7 +66,7 @@ The standalone release CLI fixture above took 6.22 ms median and 7.13 ms p95 wit
 
 The five local rules remain opt-in and advisory. They use direct statements and selected single-statement branches in entry functions. Failure-as-success recognizes exact literal success and configured absolute calls to parameterless loggers. Mixed channels requires a configured domain exception and a returned error witness. Result use covers standalone calls and adjacent overwrites of built-in scalars. Scope, alias, handler and control-flow shapes outside that subset remain limited. [Error checks](../rules/error-checks.md) · [Marked stubs](../rules/placeholder-success.md)
 
-The review tests cover recovery in logger defaults, strict coverage for unresolved loggers and status aliases, nonthrowing returns followed by unreachable statements, and handler compatibility for scalar and empty-record throws. They also exercise loop boundaries, terminating branches and try statements, and parser recovery isolated to one function. The result cases distinguish explicit success and error template IDs, cover shared and separate attribute lists and class assignment, and exercise mock comments after and inside a return.
+The review tests cover recovery in logger defaults, coverage issues for unresolved loggers and status aliases, nonthrowing returns followed by unreachable statements, and handler compatibility for scalar and empty-record throws. They also exercise loop boundaries, terminating branches and try statements, and parser recovery isolated to one function. The result cases distinguish explicit success and error template IDs, cover shared and separate attribute lists and class assignment, and exercise mock comments after and inside a return.
 
 The Linux run passed 94 workspace tests, formatting, Clippy, eight JSON schema checks and the diff check. The two locked dependency trees contain no Pathologist, specialized IR or SQLite crates. G++ 13.3 accepted the common fixture in C++23 using the actual standard headers and a test macro shim. Its only warning on the fixture was the intentional discarded `[[nodiscard]]` result.
 

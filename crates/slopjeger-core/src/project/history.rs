@@ -345,6 +345,7 @@ mod tests {
                     bytes: b"shared body".to_vec(),
                     name: name.to_owned(),
                     stable: true,
+                    recovered: false,
                 })
                 .collect(),
             helper_definitions: names.iter().map(|name| (*name).to_owned()).collect(),

@@ -12,7 +12,7 @@ const IGNORED: &str = "errors.ignored-result";
 const STUB: &str = "errors.placeholder-success";
 
 fn run(id: &str, source: &str, header: &str, entry: &str) -> (String, Report) {
-    run_with_policy(id, source, header, entry, POLICY, false)
+    run_with_policy(id, source, header, entry, POLICY)
 }
 
 fn run_with_policy(
@@ -21,7 +21,6 @@ fn run_with_policy(
     header: &str,
     entry: &str,
     policy: &str,
-    strict_coverage: bool,
 ) -> (String, Report) {
     let source = format!("#include \"api.hpp\"\n{source}\n");
     let snapshot = MemorySnapshot::new([
@@ -34,7 +33,6 @@ fn run_with_policy(
         "",
         Overrides {
             only: vec![id.into()],
-            strict_coverage,
             ..Overrides::default()
         },
     )
@@ -389,7 +387,7 @@ fn configured_logging_distinguishes_default_arguments_and_unresolved_calls() {
         "name = \"io::log\"\nparameter_types = [\"bool\"]",
     );
 
-    let (_, recovery) = run_with_policy(FAILURE, source, &defaulted, "main.cpp", &policy, true);
+    let (_, recovery) = run_with_policy(FAILURE, source, &defaulted, "main.cpp", &policy);
     assert!(recovery.findings.is_empty() && recovery.coverage.complete);
     assert_eq!(recovery.summary.exit_code, 0);
 
@@ -401,10 +399,9 @@ fn configured_logging_distinguishes_default_arguments_and_unresolved_calls() {
         ),
     ] {
         let header = API.replace("void log();", logger);
-        let (source, unresolved) =
-            run_with_policy(FAILURE, source, &header, "main.cpp", POLICY, true);
+        let (source, unresolved) = run_with_policy(FAILURE, source, &header, "main.cpp", POLICY);
         assert!(unresolved.findings.is_empty() && !unresolved.coverage.complete);
-        assert_eq!(unresolved.summary.exit_code, 2);
+        assert_eq!(unresolved.summary.exit_code, 0);
         let [issue] = unresolved.coverage.issues.as_slice() else {
             panic!("expected one coverage issue: {unresolved:?}");
         };
@@ -419,7 +416,7 @@ fn configured_logging_distinguishes_default_arguments_and_unresolved_calls() {
 
     let header = API.replace("void log();", "void log() noexcept;");
     let source = source.replace("io::recover();", "return 0;");
-    let (_, unreachable) = run_with_policy(FAILURE, &source, &header, "main.cpp", POLICY, true);
+    let (_, unreachable) = run_with_policy(FAILURE, &source, &header, "main.cpp", POLICY);
     assert!(unreachable.findings.is_empty() && unreachable.coverage.complete);
     assert_eq!(unreachable.summary.exit_code, 0);
 }
@@ -437,7 +434,7 @@ fn unexpected_resolves_with_redeclarations_and_deduction_guides() {
         ),
     ] {
         let header = API.replace(class_template, &format!("{before}{class_template}{after}"));
-        let (source, report) = run_with_policy(MIXED, source, &header, "main.cpp", POLICY, true);
+        let (source, report) = run_with_policy(MIXED, source, &header, "main.cpp", POLICY);
         assert!(report.coverage.complete, "{report:?}");
         let [finding] = report.findings.as_slice() else {
             panic!("expected one finding: {report:?}")
@@ -462,7 +459,7 @@ fn unexpected_resolves_with_redeclarations_and_deduction_guides() {
         class_template,
         &format!("{class_template}\ntemplate<class E> auto unexpected(E) -> unexpected<E>;"),
     );
-    let (_, competing) = run_with_policy(MIXED, source, &header, "main.cpp", POLICY, true);
+    let (_, competing) = run_with_policy(MIXED, source, &header, "main.cpp", POLICY);
     assert!(competing.findings.is_empty() && !competing.coverage.complete);
     assert_eq!(
         competing.coverage.issues[0].reason,
@@ -501,17 +498,16 @@ std::expected<void,Error> healthy(Path const& p) {
 }
 
 #[test]
-fn literal_status_return_with_unresolved_alias_fails_strict_coverage() {
+fn literal_status_return_with_unresolved_alias_records_partial_coverage() {
     let (source, report) = run_with_policy(
         MIXED,
         "using Status = int; Status run(Path const& p,bool b){ if(b) throw DomainError{}; return -1; }",
         API,
         "main.cpp",
         POLICY,
-        true,
     );
     assert!(report.findings.is_empty() && !report.coverage.complete);
-    assert_eq!(report.summary.exit_code, 2);
+    assert_eq!(report.summary.exit_code, 0);
     let [issue] = report.coverage.issues.as_slice() else {
         panic!("{report:?}")
     };
@@ -525,7 +521,7 @@ fn literal_status_return_with_unresolved_alias_fails_strict_coverage() {
 }
 
 #[test]
-fn template_ids_distinguish_success_from_explicit_unexpected_in_strict_coverage() {
+fn template_ids_distinguish_success_from_explicit_unexpected() {
     for (construction, findings) in [
         ("std::expected<Value, Error>{}", 0),
         ("std::unexpected<Error>{Error{}}", 1),
@@ -534,7 +530,7 @@ fn template_ids_distinguish_success_from_explicit_unexpected_in_strict_coverage(
         let source = format!(
             "std::expected<Value,Error> run(Path const& p,bool b){{ if(b) throw DomainError{{}}; return {construction}; }}"
         );
-        let (source, report) = run_with_policy(MIXED, &source, API, "main.cpp", POLICY, true);
+        let (source, report) = run_with_policy(MIXED, &source, API, "main.cpp", POLICY);
         assert_eq!(report.summary.exit_code, 0, "{source}\n{report:?}");
         assert!(report.coverage.complete);
         assert_eq!(report.findings.len(), findings);

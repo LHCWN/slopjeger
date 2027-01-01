@@ -60,7 +60,13 @@ pub struct StageCounts {
     pub raw_parse: usize,
     pub preprocessing: usize,
     pub project_index: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub recovered_index: usize,
     pub git: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[derive(Debug, Serialize)]
@@ -168,12 +174,10 @@ impl Report {
     }
 
     pub(crate) fn finish(&mut self) {
-        let (strict, threshold) = self
+        let threshold = self
             .active_config
             .as_ref()
-            .map_or((false, Severity::Warning), |config| {
-                (config.strict_coverage, config.fail_on)
-            });
+            .map_or(Severity::Warning, |config| config.fail_on);
         self.coverage.complete = self.errors.is_empty()
             && self.coverage.partial_files == 0
             && self.coverage.skipped_files == 0;
@@ -193,7 +197,7 @@ impl Report {
             .iter()
             .filter(|suppression| suppression.status == "stale")
             .count();
-        self.summary.exit_code = if !self.errors.is_empty() || (strict && !self.coverage.complete) {
+        self.summary.exit_code = if !self.errors.is_empty() {
             2
         } else if self.summary.blocking_findings > 0 {
             1
