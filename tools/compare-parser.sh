@@ -18,7 +18,7 @@ cargo run --locked --example parser_probe > "$work/raw.txt"
 cut -d ' ' -f1-3 "$work/raw.txt" > "$work/raw-spans"
 cut -d ' ' -f1-3 "$work/reference.txt" > "$work/reference-spans"
 diff -u "$work/raw-spans" "$work/reference-spans"
-printf 'slopjeger\n'
+printf 'SlopJeger\n'
 cat "$work/raw.txt"
 printf 'Pathologist %s\n' "$revision"
 cat "$work/reference.txt"

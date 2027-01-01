@@ -30,6 +30,8 @@
 
 ## M4 — validation and pilot release
 
+[Implementation and validation evidence](../validation/M4.md)
+
 | Package | Work and artifacts | Pass condition |
 | --- | --- | --- |
 | 4.1 Quality | Freeze rule versions and defaults, evaluate the 18 planned checks on held-out inputs and document decisions per rule. | Each check has a disposition, evidence count, coverage, limitations and owner. Promote only under [precision and performance](../validation/benchmarks.md). Sparse rules may ship advisory. Disable persistently misleading checks and record the scope change. |

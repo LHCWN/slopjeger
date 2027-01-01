@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-Deliver a Rust workspace containing a reusable C++ analysis library, a standalone CLI, checked-in rule documentation, test fixtures, CI and a reproducible benchmark harness. Source-only checking and text/JSON diagnostics are mandatory. SARIF, baselines and cross-revision comparison are staged below.
+Use the CLI for source-only checks, Git review, and baselines. Reports are available in text, JSON, and SARIF.
 
 **Implementation decision.** Copy just the Pathologist source required for the next supported fixture into `slopjeger-core`. Adapt its imports and data types locally. Keep the original notice, record provenance and test each copy. No shared library, upstream changes, submodule, sibling checkout or Pathologist Cargo dependency is required. See [pathologist source inventory](architecture/pathologist.md) for the copy boundary.
 
@@ -25,20 +25,19 @@ Use `--workers` to change parser parallelism. The JSON report uses the same orde
 
 `default` is selected when the project and invocation omit a profile. Use `rules` to browse checks ordered by namespace and `explain <id>` for an individual rule. Configure existing checks in a table such as `[rules."bug.branch-clone"]` in `.slopjeger.toml`, or use `--only` to select IDs for a single run. Adding a new check in this version requires a Rust rule contribution and a rebuild. [Configuration](configuration.md) · [Rule categories](rules/catalog.md) · [Contributor workflow](../CONTRIBUTING.md#add-a-rule-or-report-a-recurring-mistake)
 
-## Planned project and review workflows
+## Review changes and record a baseline
 
 ```sh
-# Introduced findings relative to an explicit Git base (M3):
+# Introduced findings relative to an explicit Git base
 slopjeger check . --diff HEAD --format json
 slopjeger check . --diff origin/main --format sarif
 
-# Gradual adoption in a legacy repository (M3):
-slopjeger baseline write . --output .slopjeger-baseline.json
+# Gradual adoption in a legacy repository
+slopjeger check . --write-baseline .slopjeger-baseline.json
 slopjeger check . --baseline .slopjeger-baseline.json
-
 ```
 
-The examples use the final executable name. Normal scan checks the supplied worktree. Diff scan compares an explicit revision with the current worktree, including eligible untracked files; semantics are specified in [git history, baselines and caching](architecture/changes.md). CI should gate only validated high-confidence findings or explicit policies, not speculative design observations.
+Diff mode compares an explicit revision with the current worktree, including eligible untracked files. Use the same source selection and effective settings to write and apply a baseline. [Git comparison and baseline details](architecture/changes.md#compare-findings-and-record-a-baseline)
 
 The executable and repository use `slopjeger`. Name the packages `slopjeger-core` and `slopjeger-cli`, with an explicit `slopjeger` binary target. The [configuration example](configuration.md) uses `.slopjeger.toml` and `slopjeger-ignore-next-line`. See [diagnostic semantics](diagnostics.md) for threshold and exit behavior.
 

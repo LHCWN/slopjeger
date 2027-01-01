@@ -4,7 +4,7 @@
 
 A short, practical AGENTS.md instruction (proposed after CLI exists):
 
-> After changing C++ code, run slopjeger check . --diff HEAD --format json. Address genuine new findings while preserving project contracts and behavior. For a legitimate exception, explain why; do not manipulate tests, baselines or policy to obtain a clean result.
+> After changing C++ code, run `slopjeger check . --diff HEAD --format json`. Address genuine new findings while preserving project contracts and behavior. For a legitimate exception, explain why; do not manipulate tests, baselines or policy to obtain a clean result.
 
 The tool provides machine-readable evidence and suggested next action. It does not call an agent itself. No plugin is required initially. Do not add automatic refactors or tests that merely satisfy the rule. Later consider a minimal safe fix subset only after manual review, exact byte/source hash guarding, conflict detection, dry-run, comment/encoding preservation, idempotence and optional explicitly requested compilation/test validation. Parse success alone is not semantic preservation. Never autofix error contracts, ownership, clone deletion or public signatures.
 

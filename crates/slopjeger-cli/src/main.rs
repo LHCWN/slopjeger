@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "slopjeger", version, about = "Source-only C++ checks")]
+#[command(name = "slopjeger", version, about = "SlopJeger checks C++ source")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -104,7 +104,7 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(error) => {
-            let _ = writeln!(io::stderr().lock(), "slopjeger: {error}");
+            let _ = writeln!(io::stderr().lock(), "SlopJeger: {error}");
             ExitCode::from(2)
         }
     }

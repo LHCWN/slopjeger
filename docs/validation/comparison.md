@@ -6,7 +6,7 @@
 
 These are hypotheses for evaluation. Verify coverage per version and configuration before making comparative claims.
 
-| Tool | Existing strength | Implication for slopjeger |
+| Tool | Existing strength | Implication for SlopJeger |
 | --- | --- | --- |
 | [clang-tidy](https://clang.llvm.org/extra/clang-tidy/) | Compiler-backed diagnostics and fix-its with precise C++ semantics where compiler configuration is available | Reuse check ideas, not the compiler; do not replace accurate compiler-backed checks with unreliable heuristics |
 | [Cppcheck](https://cppcheck.sourceforge.io/manual.html) | C/C++ analysis, including manual file/directory runs without a compilation database | Lack of compile commands is a convenience, not unique novelty |
@@ -21,13 +21,18 @@ Do not claim that no competing tool detects a given pattern. Build and test a sm
 
 Run `sh tests/comparison/run.sh` from the repository root. The [script](../../tests/comparison/run.sh) pins the enabled check groups and C++17 mode. The [fixture](../../tests/comparison/local.cpp) contains three pairs. The following observations apply only to this invocation.
 
-| Case | clang-tidy 18.1.3 | Cppcheck 2.13.0 | Planned slopjeger expectation |
+| Case | clang-tidy 18.1.3 | Cppcheck 2.13.0 | SlopJeger 0.1.0 (`628ec9709756`) |
 | --- | --- | --- | --- |
 | Identical branches / distinct returns | `bugprone-branch-clone` / silent | Both silent | `bug.branch-clone` / silent |
 | Chained comparison / explicit conjunction | `bugprone-chained-comparison` / silent | Both silent | `bug.chained-comparison` advisory / silent |
-| TODO and unconditional true / plain constant | Both silent | Both silent | `errors.placeholder-success` review of marked body / silent |
+| TODO and unconditional true / plain constant | Both silent | Both silent | `errors.placeholder-success` / silent |
 
-clang-tidy ran only the two named checks. Cppcheck ran warning, style and performance groups. Silence here establishes no general limitation. slopjeger has no executable rule results yet. The smoke sample cannot establish precision, speed or superiority.
+clang-tidy ran only the two named checks. Cppcheck ran warning, style and performance groups. This smoke sample records observations for six functions and three configured SlopJeger rules. The SlopJeger scan completed with full coverage and three advisory findings at lines 3, 12 and 17. The three negative controls produced zero findings. The [pilot benchmark](M4.md) records coverage and performance separately.
+
+```sh
+cargo run --locked --release -p slopjeger-cli -- check --root tests/comparison \
+  --only bug.branch-clone,bug.chained-comparison,errors.placeholder-success --format json
+```
 
 ## sloplint control
 

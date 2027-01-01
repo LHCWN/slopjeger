@@ -1,4 +1,4 @@
-# Pathologist source in slopjeger-core
+# Pathologist source in SlopJeger
 
 Copied from [Pathologist at 306f0cb4e991e49a17d4a0d3f30e7cff5dfb7325](https://github.com/LHCWN/pathologist/tree/306f0cb4e991e49a17d4a0d3f30e7cff5dfb7325). Copyright (c) 2024 trace contributors. Preserve the [MIT notice](LICENSE-Pathologist) with distributions.
 

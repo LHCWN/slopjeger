@@ -10,7 +10,7 @@ For each rule, sample findings by rule and project. Reviewers label whether obse
 
 For default blocking promotion, require at least 30 independently reviewed held-out findings per rule across at least two projects and at least 90% actionable precision. Divide confirmed actionable findings by all sampled findings, including uncertain labels. Publish counts and a 95% Wilson interval. At 30 findings, 27 actionable passes the numerical threshold and 26 fails. Keep fixture detection rates separate from field precision. Sparse rules: inspect all available examples and stay nonblocking until sufficient evidence. A systematic false-positive class blocks promotion even if aggregate precision is high. Inferred conventions remain nonblocking regardless of observed precision. Do not equate number of warnings with code quality or false positive rate.
 
-For overlaps with existing tools, compare on well-defined patterns and record categories: equivalent finding, slopjeger-only, comparator-only, unsupported/unknown. Compiler-backed tool output is not ground truth; review discrepancies. Prefer default rules where the tool adds value in actual agent workflows. Record relative runtime assumptions.
+For overlaps with existing tools, compare on well-defined patterns and record categories: equivalent finding, SlopJeger-only, comparator-only, unsupported/unknown. Compiler-backed tool output is not ground truth; review discrepancies. Prefer default rules where the tool adds value in actual agent workflows. Record relative runtime assumptions.
 
 ## Performance targets — explicitly provisional
 

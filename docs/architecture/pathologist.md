@@ -2,7 +2,7 @@
 
 [Documentation](../README.md)
 
-Use the Tree-sitter grammar directly. Keep copied Pathologist routines in the core modules that use them. slopjeger owns rule execution, focused facts, policy, change comparison and diagnostics.
+Use the Tree-sitter grammar directly. Keep copied Pathologist routines in the core modules that use them. SlopJeger owns rule execution, focused facts, policy, change comparison and diagnostics.
 
 ## Reuse inventory and integration boundary
 
