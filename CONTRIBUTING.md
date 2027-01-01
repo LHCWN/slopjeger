@@ -1,4 +1,4 @@
-# Contributing to slopjeger
+# Contributing to SlopJeger
 
 ## Set up the workspace
 

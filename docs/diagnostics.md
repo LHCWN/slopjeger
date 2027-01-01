@@ -8,6 +8,8 @@ In a Git diff report, `base_locations` gives original source ranges in `comparis
 
 ## SARIF export
 
+The tool driver reports the display name `SlopJeger` and the identifier `slopjeger`.
+
 Use `--format sarif` for a SARIF 2.1.0 report with the same visible findings and exit status as JSON. The run declares Unicode code-point columns and omits the leading UTF-8 BOM from columns. Regions retain original byte offsets and lengths. Worktree artifact URIs are percent-encoded and reference the canonical scan root through `%SRCROOT%` in `originalUriBaseIds`. Historical locations use `git://base/<revision>/<path>` with coordinates from the committed file.
 
 The result's `slopjegerRange/v1` fingerprint agrees with JSON. Diff and baseline results also carry the normalized comparison identity as `slopjegerComparison/v2` when available. Introduced findings use SARIF's `baselineState: new`. Coverage, waivers, comparison groups and the summary are available in the run's property bag. Operational errors are emitted as invocation notifications. [SARIF 2.1.0 standard](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) · [Replay](validation/M3.md#review-and-export-replay)

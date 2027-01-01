@@ -74,7 +74,12 @@ pub(super) fn log(report: &Report, root: Option<&Path>) -> Value {
         "$schema": SCHEMA,
         "version": "2.1.0",
         "runs": [{
-            "tool": { "driver": { "name": "slopjeger", "version": report.tool_version, "rules": descriptors } },
+            "tool": { "driver": {
+                "name": "slopjeger",
+                "fullName": "SlopJeger",
+                "version": report.tool_version,
+                "rules": descriptors
+            } },
             "columnKind": "unicodeCodePoints",
             "defaultEncoding": "utf-8",
             "invocations": [invocation],

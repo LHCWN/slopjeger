@@ -214,6 +214,7 @@
       ],
       "tool": {
         "driver": {
+          "fullName": "SlopJeger",
           "name": "slopjeger",
           "rules": [
             {

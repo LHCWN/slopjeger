@@ -1,6 +1,6 @@
-# Working on slopjeger
+# Working on SlopJeger
 
-slopjeger is a Rust workspace for source-only C++ linting. Start with the [roadmap](docs/plans/roadmap.md), the current milestone's acceptance table, and its linked validation report. The [contributor guide](CONTRIBUTING.md) has setup commands and a fixture workflow.
+SlopJeger is a Rust workspace for source-only C++ linting. Start with the [roadmap](docs/plans/roadmap.md), the current milestone's acceptance table, and its linked validation report. The [contributor guide](CONTRIBUTING.md) has setup commands and a fixture workflow.
 
 ## Workspace map
 

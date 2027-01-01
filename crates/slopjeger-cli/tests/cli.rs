@@ -226,7 +226,7 @@ fn closed_stdout_preserves_check_exit_status() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(exit), "{args:?}");
-        assert!(!String::from_utf8_lossy(&output.stderr).contains("slopjeger: "));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("SlopJeger: "));
     }
 }
 

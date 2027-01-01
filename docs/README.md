@@ -1,4 +1,4 @@
-# slopjeger documentation
+# SlopJeger documentation
 
 [Repository](../README.md) · [Project analysis evidence](validation/M2.md) · [Git snapshot evidence](validation/M3.md) · [Roadmap](plans/roadmap.md)
 
@@ -40,7 +40,8 @@ Start with the [product scope](product.md). The [workflow guide](workflows.md#av
 - [M1b preprocessing, lookup, models and lossy conversion](validation/M1b.md)
 - [M1c local foundation and validation](validation/M1c.md)
 - [M2 project analysis and validation](validation/M2.md)
-- [M3 Git snapshots and remaining comparison work](validation/M3.md)
+- [M3 Git snapshots, review and export](validation/M3.md)
+- [M4 pilot coverage and performance](validation/M4.md)
 - [Test requirements](validation/testing.md) and [future regression matrix](validation/regressions.md)
 - [M0 calibration](validation/calibration.md) and [DeepSeek review setup](review.md)
 - [Competitor comparison](validation/comparison.md)
