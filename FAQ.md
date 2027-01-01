@@ -18,7 +18,7 @@ It compares the committed `HEAD` snapshot with the files currently on disk, incl
 
 ## What should I check if a run reports zero findings?
 
-Check that the expected rules and source paths were selected. In JSON output, look at `active_config.rules`, `coverage.empty_scope`, and `coverage.issues`. Missing includes, unsupported preprocessor conditions, and file-size limits can leave code partially analyzed or skipped. Configure include paths or defines where appropriate. Use `--strict-coverage` to fail a run with partial or skipped eligible files. [Configuration](docs/configuration.md) · [Report coverage](docs/diagnostics.md#report-and-policy-contract)
+Check that the expected rules and source paths were selected. In JSON output, look at `active_config.rules`, `coverage.empty_scope`, and `coverage.issues`. Missing includes, unsupported preprocessor conditions, and file-size limits can leave code partially analyzed or skipped. Configure include paths or defines where appropriate. [Configuration](docs/configuration.md) · [Report coverage](docs/diagnostics.md#report-and-policy-contract)
 
 ## How do I handle an intentional exception or existing findings?
 
@@ -37,7 +37,7 @@ slopjeger check . --baseline slopjeger-baseline.json
 
 ## Can I run it in CI or use the output with a coding agent?
 
-Use `--format json` for structured review or `--format sarif` for code-scanning tools. Advisory findings can appear in a successful run with exit code `0`. Exit code `2` signals a failed check or strict coverage failure. Read the report for findings and coverage before deciding what needs review. [Diagnostics and exit codes](docs/diagnostics.md#profiles-and-exit-semantics)
+Use `--format json` for structured review or `--format sarif` for code-scanning tools. Advisory findings can appear in a successful run with exit code `0`. Exit code `2` signals a failed operation or an invalid request. [Diagnostics and exit codes](docs/diagnostics.md#profiles-and-exit-semantics)
 
 ## Does SlopJeger fix findings automatically?
 

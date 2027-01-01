@@ -227,14 +227,26 @@ impl<'tree, 's> Scopes<'tree, 's> {
         }
         path.parts
             .push(identifier(field(last, "name")?, self.source)?);
-        let qualified = self.qualify(path, scope, node.start_byte())?;
+        let before = node.start_byte();
+        let mut modeled = matches!(path.parts.as_slice(), ["std", name @ ("expected" | "optional")]
+            if self.unit.modeled_header_before(name, before));
+        if modeled && !path.absolute {
+            for depth in 1..=scope.len() {
+                modeled &= self.find(&scope[..depth], "std", before)?.is_empty();
+            }
+        }
+        let qualified = if modeled {
+            path.parts
+        } else {
+            self.qualify(path, scope, before)?
+        };
         let name = match qualified.as_slice() {
             ["std", name @ ("expected" | "optional")] => *name,
             _ => return Err(Unresolved::UnsupportedCandidate),
         };
-        let before = node.start_byte();
         let templates = self.find(&["std"], name, before)?;
         match templates.as_slice() {
+            [] if modeled => (),
             [template] if template.kind() == "template_declaration" && !template.has_error() => {
                 let record = children(*template)
                     .last()

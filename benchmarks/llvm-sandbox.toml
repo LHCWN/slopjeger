@@ -1,0 +1,25 @@
+[scan]
+gtest_paths = ["llvm/unittests/Transforms/Vectorize/SandboxVectorizer/**"]
+
+[frontend]
+include_paths = ["llvm/include"]
+defines = ["NDEBUG=1"]
+
+[architecture]
+cycle_kinds = ["include"]
+
+[[architecture.components]]
+name = "sandbox-ir"
+paths = ["llvm/include/llvm/SandboxIR/**", "llvm/lib/SandboxIR/**"]
+
+[[architecture.components]]
+name = "sandbox-vectorizer"
+paths = [
+    "llvm/include/llvm/Transforms/Vectorize/SandboxVectorizer/**",
+    "llvm/lib/Transforms/Vectorize/SandboxVectorizer/**",
+]
+
+[[architecture.forbidden_edges]]
+from = "sandbox-ir"
+to = "sandbox-vectorizer"
+kinds = ["include"]

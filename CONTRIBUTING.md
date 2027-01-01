@@ -13,7 +13,7 @@ cargo run --locked -p slopjeger-cli -- rules
 cargo run --locked -p slopjeger-cli -- explain bug.branch-clone
 ```
 
-The branch-clone fixture should report one advisory finding and exit 0. Exit 1 is reserved for eligible blocking findings and exit 2 signals a failed check or strict coverage. See [diagnostics and exit codes](docs/diagnostics.md).
+The branch-clone fixture should report one advisory finding and exit 0. Exit 1 is reserved for eligible blocking findings and exit 2 signals a failed operation or an invalid request. See [diagnostics and exit codes](docs/diagnostics.md).
 
 ## Choose and verify a change
 

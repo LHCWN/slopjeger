@@ -8,7 +8,8 @@ use crate::frontend::preprocess::Preprocessor;
 use crate::project::{self, policy::Enabled, Fragment};
 use crate::rules::{self, Rule, Syntax};
 use crate::source::{
-    display_path, display_path_bytes, Coordinates, GitSnapshots, Inventory, Snapshot, SourceEntry,
+    display_path, display_path_bytes, AnalysisInputs, Coordinates, ExternalHeaders, GitSnapshots,
+    Inventory, Snapshot, SourceEntry,
 };
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -50,8 +51,21 @@ pub fn scan_git_snapshots(
     }
     let snapshots = open_git(root, revision, paths)?;
     let options = git_options(&snapshots, workers);
-    let mut base = scan(snapshots.base(), settings, options);
-    let mut worktree = scan(snapshots.worktree(), settings, options);
+    let headers = ExternalHeaders::shared(&settings.external_include_paths);
+    let scan_side = |source| {
+        scan_inner(
+            &AnalysisInputs {
+                source,
+                headers: &headers,
+                entry_paths: settings.entry_paths.as_ref(),
+            },
+            settings,
+            options,
+            false,
+        )
+    };
+    let mut base = scan_side(snapshots.base() as &dyn Snapshot);
+    let mut worktree = scan_side(snapshots.worktree());
     base.coverage.stages.git = 1;
     worktree.coverage.stages.git = 1;
     Ok(GitScan {
@@ -82,8 +96,15 @@ pub(crate) fn git_options(snapshots: &GitSnapshots, workers: usize) -> ScanOptio
 }
 
 pub fn scan(snapshot: &dyn Snapshot, settings: &Settings, options: ScanOptions) -> Report {
-    history_requires_diff(settings)
-        .unwrap_or_else(|| scan_inner(snapshot, settings, options, false))
+    history_requires_diff(settings).unwrap_or_else(|| {
+        let headers = ExternalHeaders::new(&settings.external_include_paths);
+        let snapshot = AnalysisInputs {
+            source: snapshot,
+            headers: &headers,
+            entry_paths: settings.entry_paths.as_ref(),
+        };
+        scan_inner(&snapshot, settings, options, false)
+    })
 }
 
 pub(crate) fn history_requires_diff(settings: &Settings) -> Option<Report> {
@@ -213,16 +234,9 @@ pub(crate) fn scan_inner(
         inventory.files.iter().map(|entry| entry.size).sum::<u64>() + report.coverage.skipped_bytes;
     report.coverage.empty_scope = report.coverage.eligible_files == 0;
     let preprocessor = (local || project.any()).then(|| {
-        let preprocessor = Preprocessor::new(snapshot, &inventory);
-        if options.partial_selection
-            || snapshot.requires_context_probes()
-            || inventory.requires_context_probes
-            || !inventory.discovery_errors.is_empty()
-        {
-            preprocessor.with_context_paths(&settings.exclusions, &settings.active.extensions)
-        } else {
-            preprocessor
-        }
+        Preprocessor::new(snapshot, &inventory)
+            .with_context_paths(&settings.exclusions, &settings.active.extensions)
+            .share_angle_search(&settings.context)
     });
     let analyze_file = |file: &SourceEntry| {
         let preprocessor = preprocessor
@@ -315,17 +329,6 @@ pub(crate) fn scan_inner(
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (None, None) => (left.code, &left.message).cmp(&(right.code, &right.message)),
         });
-    if settings.active.strict_coverage
-        && (report.coverage.skipped_files > 0
-            || report.coverage.partial_files > 0
-            || requires_project_scope && options.partial_selection)
-    {
-        report.errors.push(ReportError {
-            code: "strict_coverage",
-            message: "strict coverage requires every eligible file to be fully analyzed".into(),
-            location: None,
-        });
-    }
     report.finish();
     report
 }
@@ -388,6 +391,10 @@ fn analyze_project(
         .filter_map(|record| record.project.take().map(|fragment| *fragment))
         .collect();
     report.coverage.stages.project_index = fragments.len();
+    report.coverage.stages.recovered_index = fragments
+        .iter()
+        .filter(|fragment| fragment.recovered)
+        .count();
     let mut architecture_comments = Vec::new();
     for fragment in &mut fragments {
         let index = indices[fragment.entry()];
@@ -564,7 +571,15 @@ fn analyze(
             .contains_key(rules::ASSERTION_REGRESSION)
             && rules::gtest_candidate(text, result.test_path);
     let semantic_parsed = preprocessor.is_some_and(|preprocessor| {
-        semantic::analyze(preprocessor, entry, text, settings, &mut result, raw)
+        semantic::analyze(
+            preprocessor,
+            entry,
+            text,
+            settings,
+            &mut result,
+            selection,
+            raw,
+        )
     });
     if !semantic_parsed || raw {
         result.parsed = true;
@@ -579,6 +594,21 @@ fn analyze(
             &mut result,
             semantic_parsed,
         );
+    }
+    if semantic_parsed && raw {
+        // The recovered tree and the raw tree can both see the same original
+        // syntax. Keep the strongest observation before applying waivers.
+        let site = |finding: &Finding| {
+            (
+                finding.rule_id,
+                finding.range.start_byte,
+                finding.range.end_byte,
+            )
+        };
+        result
+            .findings
+            .sort_by_key(|finding| (site(finding), finding.confidence != "high"));
+        result.findings.dedup_by_key(|finding| site(finding));
     }
     result
 }
@@ -638,41 +668,62 @@ fn analyze_syntax(
                 continue;
             }
             if let Some(observation) = (check.observe)(node, &syntax) {
-                let range = coordinates.range(observation.range);
-                let identity = format!(
-                    "{}:{}:{}:{}:{}",
-                    result.path, rule.id, rule.version, range.start_byte, range.end_byte
-                );
-                result.findings.push(Finding {
-                    rule_id: rule.id,
-                    rule_version: rule.version,
-                    severity: rule.severity,
-                    confidence: "high",
-                    blocking: settings.active.rules[rule.id].blocking,
+                let primary = Location {
                     path: result.path.clone(),
-                    range,
-                    message: rule.description,
-                    evidence: rule
-                        .evidence
-                        .iter()
-                        .map(|text| (*text).to_owned())
-                        .collect(),
-                    related_locations: observation
-                        .related
-                        .into_iter()
-                        .map(|range| Location {
-                            path: result.path.clone(),
-                            range: coordinates.range(range),
-                            role: None,
-                        })
-                        .collect(),
-                    base_locations: Vec::new(),
-                    suggestion: rule.suggestion,
-                    legitimate_if: rule.legitimate_if,
-                    fingerprint: digest(identity.as_bytes()),
-                });
+                    range: coordinates.range(observation.range),
+                    role: None,
+                };
+                let related_locations = observation
+                    .related
+                    .into_iter()
+                    .map(|range| Location {
+                        path: result.path.clone(),
+                        range: coordinates.range(range),
+                        role: None,
+                    })
+                    .collect();
+                result.findings.push(syntax_finding(
+                    settings,
+                    rule,
+                    primary,
+                    related_locations,
+                    true,
+                ));
             }
         }
         pending.extend(rules::children(node).filter(|child| child.is_named()));
+    }
+}
+
+fn syntax_finding(
+    settings: &Settings,
+    rule: &Rule,
+    primary: Location,
+    related_locations: Vec<Location>,
+    verified: bool,
+) -> Finding {
+    let identity = format!(
+        "{}:{}:{}:{}:{}",
+        primary.path, rule.id, rule.version, primary.range.start_byte, primary.range.end_byte
+    );
+    Finding {
+        rule_id: rule.id,
+        rule_version: rule.version,
+        severity: rule.severity,
+        confidence: if verified { "high" } else { "low" },
+        blocking: verified && settings.active.rules[rule.id].blocking,
+        path: primary.path,
+        range: primary.range,
+        message: rule.description,
+        evidence: rule
+            .evidence
+            .iter()
+            .map(|text| (*text).to_owned())
+            .collect(),
+        related_locations,
+        base_locations: Vec::new(),
+        suggestion: rule.suggestion,
+        legitimate_if: rule.legitimate_if,
+        fingerprint: digest(identity.as_bytes()),
     }
 }

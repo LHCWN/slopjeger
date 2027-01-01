@@ -17,6 +17,7 @@ SlopJeger is a Rust workspace for source-only C++ linting. Start with the [roadm
 - Preserve half-open byte ranges in original source files. For macro output, retain spelling and invocation as separate evidence. Convert to display coordinates at the reporting boundary.
 - Keep analysis demand-driven. For incomplete source or unsupported resolution, record the uncertainty and keep it out of definite claims. Test that unrelated valid source remains analyzable wherever the stage can isolate the error.
 - Keep the frontend port focused on the routines a fixture needs. Preserve notices for adapted Pathologist code and update the [source inventory](crates/slopjeger-core/THIRD_PARTY.md). Check both dependency trees when changing a port or dependency.
+- At the current development stage, prioritize clear code and contracts. When retiring an option, remove its implementation, report fields, dedicated tests and documentation together. Add compatibility support only when explicitly requested.
 - Preserve stable rule IDs, exit codes and deterministic JSON. Update the [schema](docs/schemas/check-report-v1.schema.json), rule documentation and relevant fixtures when changing a supported contract.
 
 ## Commit messages

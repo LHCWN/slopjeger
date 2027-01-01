@@ -21,7 +21,7 @@ impl Exclusions {
         })
     }
 
-    pub(crate) fn for_family(patterns: &[String]) -> Result<Self, String> {
+    pub(crate) fn with_descendant_prefixes(patterns: &[String]) -> Result<Self, String> {
         let mut matcher = Self::new(patterns)?;
         // A missing directory can intersect a glob if its path matches a
         // component prefix from which the glob can still be completed.

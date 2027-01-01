@@ -83,6 +83,10 @@ impl Snapshot for Recording<'_> {
         self.snapshot.requires_context_probes()
     }
 
+    fn is_mount_path(&self, path: &Path) -> bool {
+        self.snapshot.is_mount_path(path)
+    }
+
     fn context_path(
         &self,
         path: &Path,

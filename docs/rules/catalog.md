@@ -17,6 +17,7 @@ Priority P0 is the release foundation, P1 is a candidate after the foundation an
 | bug.self-assignment | P1/L | Same binding with established builtin assignment; overloaded behavior or volatile excludes. |
 | bug.move-then-access | P2/L | Requires modeled consumption, subsequent sensitive access and no reinitialization. std::move alone does not imply a move; moved-from objects are not generically invalid. |
 | bug.dangling-view | P2/L | Obvious explicit string_view from supported temporary string expression. Do not claim broad lifetime analysis. |
+| bug.invalidated-iterator | Opt-in/L | [Uses of invalidated standard-container iterators](iterator-invalidation.md). Advisory. |
 | bug.overwritten-initialization | P1/L | Builtin local overwritten before read on a supported path; skip side effects, volatile, escapes and unknown flows. |
 | bug.ignored-input | P1/L | Named unused parameter in added concrete non-override implementation; exclude [[maybe_unused]], callbacks, ABI signatures and macro uncertainty. Advisory. |
 | bug.noop-validation | P2/L | Known validation contract and no input-dependent behavior, not just function name. |
@@ -38,7 +39,7 @@ Priority P0 is the release foundation, P1 is a candidate after the foundation an
 
 | ID | Priority / facts | Behavior and limits |
 | --- | --- | --- |
-| simplify.redundant-return | P0/S | Trailing bare return in explicit ordinary void function; no macro ambiguity. |
+| simplify.redundant-return | P0/S | Trailing bare return in an explicit ordinary void function. Requires continuous original source from the return to the closing brace. |
 | simplify.boolean-return | P1/L | if/else returning true and false; replacement requires known conversion validity and unchanged behavior. |
 | simplify.repeated-access-section | P1/S | Semantically redundant adjacent access labels; preserve comments/conditional contexts. |
 | simplify.redundant-guard | P1/L | Narrowly supported standard-container empty guard before iteration or redundant known local condition; require unchanged control behavior. |

@@ -1,6 +1,6 @@
 use crate::Format;
 use slopjeger_core::comparison::State;
-use slopjeger_core::diagnostic::{Coverage, Report};
+use slopjeger_core::diagnostic::Report;
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::Path;
@@ -161,11 +161,18 @@ fn text(report: &Report, out: &mut impl Write, errors: &mut impl Write) -> io::R
         for error in &audit.base_errors {
             writeln!(errors, "base: {} [{}]", error.message, error.code)?;
         }
-        if let Some(coverage) = &audit.base_coverage {
-            coverage_issues(coverage, "base: ", out)?;
+        if let Some(coverage) = audit
+            .base_coverage
+            .as_ref()
+            .filter(|coverage| coverage.partial_files > 0 || coverage.skipped_files > 0)
+        {
+            writeln!(
+                out,
+                "Base coverage: {} analyzed, {} partial, {} skipped",
+                coverage.analyzed_files, coverage.partial_files, coverage.skipped_files
+            )?;
         }
     }
-    coverage_issues(&report.coverage, "", out)?;
     if report.active_config.is_some() {
         let coverage = &report.coverage;
         if coverage.empty_scope {
@@ -191,22 +198,6 @@ fn text(report: &Report, out: &mut impl Write, errors: &mut impl Write) -> io::R
             )?;
         }
         writeln!(errors, "{} [{}]", error.message, error.code)?;
-    }
-    Ok(())
-}
-
-fn coverage_issues(coverage: &Coverage, prefix: &str, out: &mut impl Write) -> io::Result<()> {
-    for issue in &coverage.issues {
-        if let Some(location) = &issue.location {
-            let start = &location.range.start;
-            writeln!(
-                out,
-                "{prefix}{}:{}:{}: coverage {}",
-                location.path, start.line, start.column, issue.reason
-            )?;
-        } else {
-            writeln!(out, "{prefix}{}: coverage {}", issue.path, issue.reason)?;
-        }
     }
     Ok(())
 }

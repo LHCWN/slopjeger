@@ -24,6 +24,8 @@ pub struct ProjectReport {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub declarations: Vec<Declaration>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub observed_declarations: Vec<ObservedDeclaration>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub edges: Vec<Edge>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cycles: Vec<Cycle>,
@@ -42,12 +44,21 @@ pub struct Declaration {
     pub internal_entry: Option<String>,
 }
 
+/// A declaration spelling observed with incomplete preprocessing evidence.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct ObservedDeclaration {
+    pub name: String,
+    pub site: Location,
+    pub definition: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Fragment {
     entry: String,
     conditional: bool,
     paths: BTreeMap<String, PathBuf>,
     declarations: Vec<Declaration>,
+    observed_declarations: Vec<ObservedDeclaration>,
     definitions: Vec<Definition>,
     edges: Vec<architecture::ObservedEdge>,
     clones: Vec<clones::Body>,
@@ -56,6 +67,7 @@ pub(crate) struct Fragment {
     pub issues: Vec<(&'static str, Location)>,
     pub architecture_comments: Vec<Result<Suppression, ReportError>>,
     pub parsed_cleanly: bool,
+    pub recovered: bool,
 }
 
 pub(crate) struct ContextualFinding {
@@ -97,7 +109,8 @@ pub(crate) fn extract(
     let mut fragment = Fragment {
         entry: display_path(&unit.entry),
         conditional: !unit.arms.is_empty(),
-        parsed_cleanly: !lookup.tree().root_node().has_error(),
+        parsed_cleanly: unit.is_complete() && !lookup.tree().root_node().has_error(),
+        recovered: !unit.is_complete(),
         ..Fragment::default()
     };
     if enabled.architecture {
@@ -135,6 +148,10 @@ pub(crate) fn extract(
                 .cycle_kinds
                 .iter()
                 .any(|kind| *kind != Relation::Include));
+    if fragment.recovered {
+        collect_recovered_declarations(&mut fragment, unit, lookup, symbol_edges, locate);
+    }
+    let symbol_edges = symbol_edges && !fragment.recovered;
     if !symbol_edges && !enabled.clones && !enabled.conventions {
         return fragment;
     }
@@ -254,13 +271,14 @@ pub(crate) fn extract(
         if !selected_definition {
             continue;
         }
-        let stable = (enabled.new_helper || enabled.strategy_drift)
+        let stable = !fragment.recovered
+            && (enabled.new_helper || enabled.strategy_drift)
             && declaration_origin
                 .as_ref()
                 .is_some_and(|origin| origin.expansion.is_none())
             && unit.is_unconditional_entry_spelling(function.item.start_byte()..end);
         if enabled.clones {
-            if enabled.new_helper {
+            if enabled.new_helper && !fragment.recovered {
                 fragment.helper_definitions.push(function.name.clone());
             }
             if let (Some(signature), Some(params)) = (&signature, &function.parameters) {
@@ -270,22 +288,23 @@ pub(crate) fn extract(
                 match clones::normalize(body, params, signature, unit, lookup, site.clone()) {
                     Some(Ok(mut body)) => {
                         body.stable = stable_body;
+                        body.recovered = fragment.recovered;
                         fragment.clones.push(body);
                     }
-                    Some(Err(call)) => {
+                    Some(Err(call)) if !fragment.recovered => {
                         let location = unit
                             .origin(call.byte_range())
                             .and_then(|origin| locate(&origin).map(|(site, _)| site))
                             .unwrap_or_else(|| site.clone());
                         fragment.issues.push(("unresolved_clone_callee", location));
                     }
-                    None => {}
+                    Some(Err(_)) | None => {}
                 }
             }
         }
         if in_family && !body.has_error() {
-            let carrier = if crate::frontend::descendants(body)
-                .any(|node| node.kind() == "throw_statement")
+            let carrier = if fragment.recovered
+                || crate::frontend::descendants(body).any(|node| node.kind() == "throw_statement")
             {
                 None
             } else {
@@ -298,12 +317,87 @@ pub(crate) fn extract(
                 path: unit.entry.clone(),
                 carrier,
                 site,
-                parameters: signature.map(|signature| signature.parameters),
+                parameters: signature
+                    .filter(|_| !fragment.recovered)
+                    .map(|signature| signature.parameters),
                 stable,
             });
         }
     }
     fragment
+}
+
+fn collect_recovered_declarations(
+    fragment: &mut Fragment,
+    unit: &TranslationUnit,
+    lookup: &Lookup<'_>,
+    symbol_edges: bool,
+    locate: &mut Locate<'_>,
+) {
+    let mut pending = vec![lookup.tree().root_node()];
+    while let Some(node) = pending.pop() {
+        if node.kind() == "compound_statement" {
+            continue;
+        }
+        pending.extend(node.named_children(&mut node.walk()));
+        if !matches!(
+            node.kind(),
+            "function_definition" | "declaration" | "field_declaration"
+        ) {
+            continue;
+        }
+        let mut cursor = node.walk();
+        for declarator in node.children_by_field_name("declarator", &mut cursor) {
+            let mut function = declarator;
+            while matches!(
+                function.kind(),
+                "pointer_declarator" | "reference_declarator"
+            ) {
+                let Some(inner) = function.child_by_field_name("declarator") else {
+                    break;
+                };
+                function = inner;
+            }
+            if function.kind() != "function_declarator" || function.has_error() {
+                continue;
+            }
+            let Some(name) = function.child_by_field_name("declarator").filter(|name| {
+                matches!(
+                    name.kind(),
+                    "identifier"
+                        | "field_identifier"
+                        | "qualified_identifier"
+                        | "destructor_name"
+                        | "operator_name"
+                )
+            }) else {
+                continue;
+            };
+            let origin = unit
+                .origin(node.start_byte()..declarator.end_byte())
+                .or_else(|| unit.origin(name.byte_range()));
+            let Some(origin) = origin.filter(|origin| {
+                origin
+                    .spelling
+                    .as_ref()
+                    .is_some_and(|span| span.path.as_ref() == unit.entry)
+            }) else {
+                continue;
+            };
+            let Some((site, _)) = locate(&origin) else {
+                continue;
+            };
+            let body = node.child_by_field_name("body");
+            if let Some(body) = body.filter(|_| symbol_edges) {
+                collect_uses(fragment, body, &site, unit, lookup, locate);
+            }
+            fragment.observed_declarations.push(ObservedDeclaration {
+                name: unit.text()[name.byte_range()].to_owned(),
+                site,
+                definition: body.is_some(),
+            });
+        }
+    }
 }
 
 fn collect_uses(
@@ -340,7 +434,9 @@ fn collect_uses(
             continue;
         }
         if node.kind() == "call_expression" {
-            let target = if lookup.absolute_nullary_name(node).is_some() {
+            let target = if fragment.recovered {
+                Err(Unresolved::UnsupportedCandidate)
+            } else if lookup.absolute_nullary_name(node).is_some() {
                 lookup.resolve_absolute_nullary(node)
             } else {
                 lookup.resolve_discarded_call(node)
@@ -366,7 +462,11 @@ fn collect_uses(
                 Relation::FunctionReference,
                 node,
                 source,
-                lookup.project_reference(node),
+                if fragment.recovered {
+                    Err(Unresolved::UnsupportedCandidate)
+                } else {
+                    lookup.project_reference(node)
+                },
                 unit,
                 locate,
             );
@@ -397,7 +497,9 @@ impl Fragment {
                 .and_then(|first| unit.origin(first.byte_range()))
                 .and_then(|origin| locate(&origin).map(|(site, _)| site))
                 .unwrap_or_else(|| source.clone());
-            self.issues.push(("unmapped_project_origin", location));
+            if !self.recovered {
+                self.issues.push(("unmapped_project_origin", location));
+            }
             return;
         };
         let mut candidates = Vec::new();
@@ -420,7 +522,7 @@ impl Fragment {
                 }
                 Err(_) => ("unresolved", None),
             };
-        if resolution != "resolved" {
+        if resolution != "resolved" && !self.recovered {
             self.issues.push(("unresolved_project_edge", site.clone()));
         }
         self.edges.push(architecture::ObservedEdge {
@@ -446,6 +548,13 @@ pub(crate) fn finish(
 ) -> Analysis {
     let mut report = ProjectReport {
         complete,
+        observed_declarations: fragments
+            .iter()
+            .flat_map(|fragment| &fragment.observed_declarations)
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
         ..ProjectReport::default()
     };
     let mut findings = Vec::new();

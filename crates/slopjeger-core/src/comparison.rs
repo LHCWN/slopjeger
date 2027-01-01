@@ -10,7 +10,7 @@ use crate::diagnostic::{Coverage, Finding, Location, Relation, Report, ReportErr
 use crate::engine::{git_options, open_git, scan_inner, ScanOptions};
 use crate::project::{policy, Dependency};
 use crate::rules::{self, ASSERTION_REGRESSION, NEW_SUPPRESSION};
-use crate::source::{Snapshot, SourceRange};
+use crate::source::{AnalysisInputs, ExternalHeaders, Snapshot, SourceRange};
 use serde::Serialize;
 use sources::{fingerprint, Moves, Recording, Sources};
 use std::collections::{BTreeMap, BTreeSet};
@@ -163,10 +163,16 @@ impl Audit {
 
 fn scan_recorded(
     snapshot: &dyn Snapshot,
+    headers: &ExternalHeaders<'_>,
     settings: &Settings,
     options: ScanOptions,
 ) -> (Report, Sources) {
-    let recording = Recording::new(snapshot);
+    let snapshot = AnalysisInputs {
+        source: snapshot,
+        headers,
+        entry_paths: settings.entry_paths.as_ref(),
+    };
+    let recording = Recording::new(&snapshot);
     let report = scan_inner(&recording, settings, options, true);
     (report, recording.finish())
 }
@@ -343,6 +349,9 @@ fn uncertain(
     ambiguous: &BTreeSet<&str>,
 ) -> bool {
     let finding = &site.finding;
+    if finding.confidence == "low" {
+        return true;
+    }
     let primary = paired
         .get(finding.path.as_str())
         .copied()
@@ -439,10 +448,16 @@ pub fn compare_git(
             return report;
         }
     };
-    let (mut base, old) =
-        scan_recorded(snapshots.base(), settings, git_options(&snapshots, workers));
+    let headers = ExternalHeaders::shared(&settings.external_include_paths);
+    let (mut base, old) = scan_recorded(
+        snapshots.base(),
+        &headers,
+        settings,
+        git_options(&snapshots, workers),
+    );
     let (mut report, new) = scan_recorded(
         snapshots.worktree(),
+        &headers,
         settings,
         git_options(&snapshots, workers),
     );

@@ -375,7 +375,9 @@ impl Snapshot for GitRevisionSnapshot {
         }
         match entry {
             Some(TreeEntry::Directory { .. }) => Ok(Some(ContextPath::Directory)),
-            Some(TreeEntry::Blob { object }) if source_extension(&path, extensions) => {
+            Some(TreeEntry::Blob { object })
+                if extensions.is_empty() || source_extension(&path, extensions) =>
+            {
                 Ok(Some(ContextPath::File(Box::new(blob_entry(
                     &path,
                     blob_size(&self.repository.to_thread_local(), object),
@@ -1017,7 +1019,6 @@ mod tests {
             "",
             "excluded/**",
             Overrides {
-                strict_coverage: true,
                 only: vec!["bug.branch-clone".into()],
                 ..Overrides::default()
             },
@@ -1041,7 +1042,7 @@ mod tests {
         }
         #[cfg(not(unix))]
         {
-            assert_eq!(report.summary.exit_code, 2);
+            assert_eq!(report.summary.exit_code, 0);
             assert_eq!(report.coverage.skipped_files, 1);
             assert_eq!(report.coverage.skipped_bytes, 42);
             assert_eq!(report.coverage.issues[0].path, "legacy/raw%FF.cpp");
@@ -1082,7 +1083,7 @@ mod tests {
         let context = Context::new(&["legacy".into(), "fallback".into()], &[]).unwrap();
         let unit = Preprocessor::new(&snapshot, &inventory)
             .with_context_paths(&exclusions, &extensions)
-            .run_with_entry(&entry, &context, Limits::default(), Some(caller));
+            .run_with_entry(&entry, &context, Limits::default(), caller);
         let gap = unit.coverage_gap().unwrap();
         assert_eq!(gap.reason, CoverageReason::ReadFailed);
         assert_eq!(gap.at.path.as_ref(), Path::new("caller.cpp"));

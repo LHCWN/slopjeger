@@ -2,6 +2,7 @@
 //! macro state and opens files only through the supplied snapshot inventory.
 mod lexer;
 mod origin;
+mod standard;
 
 pub use origin::{Expansion, Origin, SourceSpan};
 
@@ -16,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tree_sitter::Tree;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +88,7 @@ pub struct Stats {
     pub expansions: usize,
 }
 
+/// A resolved literal include from a confirmed active directive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IncludeSite {
     pub literal: SourceSpan,
@@ -119,6 +121,7 @@ pub struct ConditionalArm {
 pub enum CoverageReason {
     MissingEntry,
     MissingInclude,
+    ModeledStandardHeader,
     UnsupportedInclude,
     ReadFailed,
     InvalidUtf8,
@@ -148,7 +151,8 @@ pub struct TranslationUnit {
     pub includes: Vec<IncludeSite>,
     pub arms: Vec<ConditionalArm>,
     pub stats: Stats,
-    gap: Option<CoverageGap>,
+    gaps: Vec<CoverageGap>,
+    modeled_headers: BTreeMap<&'static str, usize>,
     output: String,
     origins: Origins,
     sources: BTreeMap<Arc<Path>, Arc<str>>,
@@ -158,11 +162,21 @@ pub struct TranslationUnit {
 impl TranslationUnit {
     /// True when the supported preprocessing pass reached the end of the unit.
     pub fn is_complete(&self) -> bool {
-        self.gap.is_none()
+        self.gaps.is_empty()
     }
 
     pub fn coverage_gap(&self) -> Option<&CoverageGap> {
-        self.gap.as_ref()
+        self.gaps.first()
+    }
+
+    pub(crate) fn coverage_gaps(&self) -> &[CoverageGap] {
+        &self.gaps
+    }
+
+    pub(crate) fn modeled_header_before(&self, name: &str, offset: usize) -> bool {
+        self.modeled_headers
+            .get(name)
+            .is_some_and(|start| *start <= offset)
     }
 
     /// The output prefix is available for inspection even if preprocessing stopped.
@@ -175,6 +189,10 @@ impl TranslationUnit {
         self.is_complete()
             .then(|| parse_cpp(self.output.as_bytes()))
             .flatten()
+    }
+
+    pub(crate) fn parse_recovered(&self) -> Option<Tree> {
+        parse_cpp(self.output.as_bytes())
     }
 
     /// Resolve a nonempty range only when its spelling or invocation is proven.
@@ -208,6 +226,14 @@ pub struct Preprocessor<'a> {
     snapshot: &'a dyn Snapshot,
     files: BTreeMap<&'a Path, &'a SourceEntry>,
     context_paths: Option<(&'a Exclusions, &'a [String])>,
+    angle_search: Option<AngleSearch<'a>>,
+}
+
+type IncludeResult = Result<SourceEntry, CoverageReason>;
+
+struct AngleSearch<'a> {
+    roots: &'a [PathBuf],
+    resolved: Mutex<BTreeMap<String, IncludeResult>>,
 }
 
 impl<'a> Preprocessor<'a> {
@@ -221,6 +247,7 @@ impl<'a> Preprocessor<'a> {
                 .map(|entry| (entry.path.as_path(), entry))
                 .collect(),
             context_paths: None,
+            angle_search: None,
         }
     }
 
@@ -233,12 +260,34 @@ impl<'a> Preprocessor<'a> {
         self
     }
 
-    fn include_entry(
-        &self,
-        from: &Path,
-        literal: &str,
-        roots: &[PathBuf],
-    ) -> Result<SourceEntry, CoverageReason> {
+    pub(crate) fn share_angle_search(mut self, context: &'a Context) -> Self {
+        self.angle_search = Some(AngleSearch {
+            roots: &context.include_roots,
+            resolved: Mutex::default(),
+        });
+        self
+    }
+
+    fn include_entry(&self, from: &Path, literal: &str, roots: &[PathBuf]) -> IncludeResult {
+        // Angle includes use the same search order across entries. Only share
+        // the chosen path (or gap). Preprocessing and origins stay per entry.
+        if let Some(search) = self.angle_search.as_ref().filter(|search| {
+            literal.starts_with('<') && literal.len() <= 1024 && roots == search.roots
+        }) {
+            let mut resolved = search.resolved.lock().unwrap();
+            if let Some(result) = resolved.get(literal) {
+                return result.clone();
+            }
+            let result = self.resolve_entry(from, literal, roots);
+            if resolved.len() < 4096 {
+                resolved.insert(literal.to_owned(), result.clone());
+            }
+            return result;
+        }
+        self.resolve_entry(from, literal, roots)
+    }
+
+    fn resolve_entry(&self, from: &Path, literal: &str, roots: &[PathBuf]) -> IncludeResult {
         let mut found = None;
         let target = if let Some((exclusions, extensions)) = self.context_paths {
             let probe = |path: &Path| self.snapshot.context_path(path, exclusions, extensions);
@@ -249,15 +298,31 @@ impl<'a> Preprocessor<'a> {
                 |path| {
                     found = match self.files.get(path) {
                         Some(&entry) => Some(entry.clone()),
-                        None if source_extension(path, extensions) => match probe(path)? {
-                            Some(ContextPath::File(entry)) => Some(*entry),
-                            _ => None,
-                        },
-                        None => None,
+                        None => {
+                            let allowed = if source_extension(path, extensions)
+                                || self.snapshot.is_mount_path(path)
+                            {
+                                extensions
+                            } else {
+                                &[]
+                            };
+                            match self.snapshot.context_path(path, exclusions, allowed)? {
+                                Some(ContextPath::File(entry)) => Some(*entry),
+                                _ => None,
+                            }
+                        }
                     };
                     Ok(found.is_some())
                 },
-                |path| Ok(matches!(probe(path)?, Some(ContextPath::Directory))),
+                |path| {
+                    if self.snapshot.is_mount_path(path) && path.components().count() <= 2 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Unsupported,
+                            "include path leaves the external include root",
+                        ));
+                    }
+                    Ok(matches!(probe(path)?, Some(ContextPath::Directory)))
+                },
             )
             .map_err(|error| {
                 if error.kind() == io::ErrorKind::Unsupported {
@@ -279,7 +344,7 @@ impl<'a> Preprocessor<'a> {
     }
 
     pub fn run(&self, entry: &Path, context: &Context, limits: Limits) -> TranslationUnit {
-        self.run_with_entry(entry, context, limits, None)
+        self.run_entry(entry, context, limits, None, false)
     }
 
     pub(crate) fn run_with_entry(
@@ -287,7 +352,18 @@ impl<'a> Preprocessor<'a> {
         entry: &Path,
         context: &Context,
         limits: Limits,
+        text: &str,
+    ) -> TranslationUnit {
+        self.run_entry(entry, context, limits, Some(text), true)
+    }
+
+    fn run_entry(
+        &self,
+        entry: &Path,
+        context: &Context,
+        limits: Limits,
         text: Option<&str>,
+        recover: bool,
     ) -> TranslationUnit {
         let entry = relative_path(entry).unwrap_or_else(|_| entry.to_owned());
         let sources = text
@@ -297,6 +373,7 @@ impl<'a> Preprocessor<'a> {
         let mut run = Run {
             provider: self,
             limits,
+            recover,
             macros: context
                 .defines
                 .iter()
@@ -310,15 +387,19 @@ impl<'a> Preprocessor<'a> {
                     )
                 })
                 .collect(),
-            undefined_target_macros: BTreeSet::new(),
+            undefined_macros: BTreeSet::new(),
+            uncertain_macros: BTreeSet::new(),
+            skipped_macro_inputs: false,
             once: BTreeSet::new(),
+            include_guards: BTreeMap::new(),
             unit: TranslationUnit {
                 entry: entry.clone(),
                 context: context.clone(),
                 includes: Vec::new(),
                 arms: Vec::new(),
                 stats: Stats::default(),
-                gap: None,
+                gaps: Vec::new(),
+                modeled_headers: BTreeMap::new(),
                 output: String::new(),
                 origins: Origins::default(),
                 sources,
@@ -329,12 +410,14 @@ impl<'a> Preprocessor<'a> {
             path: Arc::from(entry.as_path()),
             bytes: 0..0,
         };
-        run.unit.gap = self
+        if let Err(gap) = self
             .files
             .get(entry.as_path())
             .ok_or_else(|| gap(CoverageReason::MissingEntry, &at))
             .and_then(|entry| run.file(entry, &at, 0))
-            .err();
+        {
+            run.record_gap(gap);
+        }
         run.unit.stats.output_bytes = run.unit.output.len();
         run.unit
     }
@@ -343,15 +426,49 @@ impl<'a> Preprocessor<'a> {
 struct Run<'a, 'b> {
     provider: &'a Preprocessor<'b>,
     limits: Limits,
+    recover: bool,
     macros: BTreeMap<String, Macro>,
-    undefined_target_macros: BTreeSet<String>,
+    undefined_macros: BTreeSet<String>,
+    uncertain_macros: BTreeSet<String>,
+    skipped_macro_inputs: bool,
     once: BTreeSet<PathBuf>,
+    include_guards: BTreeMap<PathBuf, String>,
     unit: TranslationUnit,
 }
 
 struct File {
     path: Arc<Path>,
     text: Arc<str>,
+}
+
+#[derive(Default)]
+struct IncludeGuard<'a> {
+    name: Option<&'a str>,
+    opening_lines: u8,
+}
+
+impl<'a> IncludeGuard<'a> {
+    fn observe(&mut self, line: &Line, source: &'a str, nesting: usize) {
+        if line.tokens.is_empty() {
+            return;
+        }
+        if self.opening_lines < 2 {
+            let words = spell(&line.tokens, source);
+            self.name = match (self.opening_lines, words.as_slice()) {
+                (0, ["#", "ifndef", name]) if macro_name(name) => Some(name),
+                (1, ["#", "define", name, ..]) if self.name == Some(*name) => self.name,
+                _ => None,
+            };
+            self.opening_lines += 1;
+        } else if nesting == 0
+            || nesting == 1
+                && matches!(line.tokens.as_slice(), [first, keyword, ..]
+                    if first.is_directive_marker(source)
+                        && matches!(keyword.spelling(source).as_ref(), "else" | "elif" | "elifdef" | "elifndef"))
+        {
+            self.name = None;
+        }
+    }
 }
 
 impl File {
@@ -402,10 +519,16 @@ struct Replacement {
 
 struct Branch {
     opening: SourceSpan,
-    parent_active: bool,
-    taken: bool,
-    active: bool,
+    activity: Activity,
+    remaining: Activity,
     saw_else: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Activity {
+    Active,
+    Inactive,
+    Possible,
 }
 
 type Step<T = ()> = Result<T, CoverageGap>;
@@ -478,15 +601,72 @@ fn spell<'a>(tokens: &[Token], text: &'a str) -> Vec<&'a str> {
 }
 
 impl Run<'_, '_> {
+    fn record_gap(&mut self, gap: CoverageGap) {
+        // Keep the first gaps in source order. A later I/O failure must still
+        // reach the caller as an operational error.
+        let first_read_failure = gap.reason == CoverageReason::ReadFailed
+            && !self
+                .unit
+                .gaps
+                .iter()
+                .any(|existing| existing.reason == CoverageReason::ReadFailed);
+        if (self.unit.gaps.len() < 64 || first_read_failure) && !self.unit.gaps.contains(&gap) {
+            self.unit.gaps.push(gap);
+        }
+    }
+
     fn unknown_target_macro(&self, name: &str) -> bool {
         target_macro(name)
             && !self.macros.contains_key(name)
-            && !self.undefined_target_macros.contains(name)
+            && !self.undefined_macros.contains(name)
+    }
+
+    fn forget_macro_inputs(&mut self) {
+        self.macros.clear();
+        self.undefined_macros.clear();
+        self.uncertain_macros.clear();
+        self.skipped_macro_inputs = true;
+    }
+
+    fn invalidate_macro_effects(&mut self, directive: &str, args: &[Token], source: &str) {
+        let affected = match (directive, args) {
+            ("include" | "include_next" | "import", _) => None,
+            ("define" | "undef", args) => {
+                args.first().map(|name| name.spelling(source).into_owned())
+            }
+            ("pragma", [operation, operands @ ..]) if operation.spelling(source) == "pop_macro" => {
+                match operands {
+                    [open, name, close]
+                        if open.spelling(source) == "(" && close.spelling(source) == ")" =>
+                    {
+                        name.spelling(source)
+                            .strip_prefix('"')
+                            .and_then(|quoted| quoted.strip_suffix('"'))
+                            .map(str::to_owned)
+                    }
+                    _ => None,
+                }
+            }
+            // Saving a binding with push_macro leaves the active binding in place.
+            _ => return,
+        };
+        if let Some(name) = affected.filter(|name| macro_name(name)) {
+            self.macros.remove(&name);
+            self.undefined_macros.remove(&name);
+            self.uncertain_macros.insert(name);
+        } else {
+            self.forget_macro_inputs();
+        }
     }
 
     fn file(&mut self, entry: &SourceEntry, at: &SourceSpan, depth: usize) -> Step {
         let path = entry.path.as_path();
-        if self.once.contains(path) {
+        if self.once.contains(path)
+            || self
+                .include_guards
+                .get(path)
+                .is_some_and(|name| self.macros.contains_key(name))
+        {
             return Ok(());
         }
         if depth > self.limits.include_depth.min(64) {
@@ -539,19 +719,58 @@ impl Run<'_, '_> {
             ));
         }
         let mut branches: Vec<Branch> = Vec::new();
+        let mut include_guard = IncludeGuard::default();
         let mut lexer = Lexer::new(&file.text);
         let mut scratch = Vec::new();
         while let Some(line) = lexer.next_line(scratch) {
+            if self.recover && depth > 0 {
+                include_guard.observe(&line, &file.text, branches.len());
+            }
             let entry_opening =
                 (depth == 0 && branches.len() == 1).then(|| branches[0].opening.bytes.start);
-            self.line(&file, &line, &mut branches, depth)?;
+            let before = self.unit.output.len();
+            if let Err(gap) = self.line(&file, &line, &mut branches, depth) {
+                if !self.recover || matches!(gap.reason, CoverageReason::OutputByteLimit) {
+                    return Err(gap);
+                }
+                self.record_gap(gap);
+                // A failed line or include can have emitted a partial token
+                // sequence. Keep source lines as written and drop the partial expansion.
+                self.unit.output.truncate(before);
+                self.unit.origins.truncate(before);
+                let directive = line
+                    .tokens
+                    .first()
+                    .is_some_and(|token| token.is_directive_marker(&file.text));
+                if !directive
+                    && branches
+                        .last()
+                        .is_none_or(|branch| branch.activity == Activity::Active)
+                {
+                    self.copy(&file.text, file.span(line.span.clone()), None)?;
+                }
+            }
             if let Some(start) = entry_opening.filter(|_| branches.is_empty()) {
                 self.unit.entry_conditionals.push(start..line.span.end);
             }
             scratch = line.tokens;
         }
         if let Some(branch) = branches.first() {
-            return Err(gap(CoverageReason::InvalidConditional, &branch.opening));
+            let gap = gap(CoverageReason::InvalidConditional, &branch.opening);
+            if !self.recover {
+                return Err(gap);
+            }
+            self.record_gap(gap);
+            if depth == 0 {
+                self.unit
+                    .entry_conditionals
+                    .push(branch.opening.bytes.start..file.text.len());
+            }
+        } else if let Some(name) = include_guard
+            .name
+            .filter(|_| include_guard.opening_lines == 2)
+        {
+            self.include_guards.insert(path.to_owned(), name.to_owned());
         }
         if !self.unit.output.is_empty() && !self.unit.output.ends_with('\n') {
             let tail = self
@@ -566,62 +785,81 @@ impl Run<'_, '_> {
     }
 
     fn line(&mut self, file: &File, line: &Line, branches: &mut Vec<Branch>, depth: usize) -> Step {
-        let active = branches.last().is_none_or(|branch| branch.active);
+        let activity = branches
+            .last()
+            .map_or(Activity::Active, |branch| branch.activity);
         let directive = line
             .tokens
             .first()
-            .filter(|hash| &file.text[hash.span.clone()] == "#");
-        if line.invalid {
-            let reason = if directive.is_some() {
-                CoverageReason::UnsupportedDirective
-            } else {
-                CoverageReason::UnsupportedSource
-            };
-            return Err(gap(reason, &file.span(line.span.clone())));
-        }
+            .filter(|hash| hash.is_directive_marker(&file.text));
         let (Some(hash), [_, name, args @ ..]) = (directive, line.tokens.as_slice()) else {
             // A line consisting of whitespace, comments and '#' is a null directive.
             if directive.is_some() {
                 return Ok(());
             }
-            if active {
+            if activity == Activity::Active {
+                if line.invalid {
+                    return Err(gap(
+                        CoverageReason::UnsupportedSource,
+                        &file.span(line.span.clone()),
+                    ));
+                }
                 return self.source_line(file, line);
             }
             return Ok(());
         };
         let at = file.span(hash.span.start..line.tokens.last().unwrap().span.end);
-        let name = &file.text[name.span.clone()];
+        let name = name.spelling(&file.text);
+        let name = name.as_ref();
         if matches!(
             name,
             "if" | "ifdef" | "ifndef" | "elif" | "elifdef" | "elifndef" | "else" | "endif"
         ) {
-            return self.branch(file, name, args, at, branches);
+            if line.invalid && !self.recover {
+                return Err(gap(CoverageReason::UnsupportedDirective, &at));
+            }
+            return self.branch(file, name, (!line.invalid).then_some(args), at, branches);
         }
-        if !active {
+        if activity != Activity::Active {
+            if activity == Activity::Possible {
+                self.invalidate_macro_effects(name, args, &file.text);
+            }
             return Ok(());
         }
-        match name {
-            "include" => self.include(file, args, &at, depth),
-            "define" => self.define(file, args, &at),
-            "undef" => {
-                let tokens = spell(args, &file.text);
-                match tokens.as_slice() {
-                    [name] if macro_name(name) => {
-                        self.macros.remove(*name);
-                        if target_macro(name) {
-                            self.undefined_target_macros.insert((*name).to_owned());
+        let result = if line.invalid {
+            Err(gap(CoverageReason::UnsupportedDirective, &at))
+        } else {
+            match name {
+                "include" => self.include(file, args, &at, depth),
+                "define" => self.define(file, args, &at),
+                "undef" => {
+                    let tokens = spell(args, &file.text);
+                    match tokens.as_slice() {
+                        [name] if macro_name(name) => {
+                            self.macros.remove(*name);
+                            self.uncertain_macros.remove(*name);
+                            if self.skipped_macro_inputs || target_macro(name) {
+                                self.undefined_macros.insert((*name).to_owned());
+                            }
+                            Ok(())
                         }
-                        Ok(())
+                        _ => Err(gap(CoverageReason::UnsupportedMacro, &at)),
                     }
-                    _ => Err(gap(CoverageReason::UnsupportedMacro, &at)),
                 }
+                "pragma" if spell(args, &file.text) == ["once"] => {
+                    self.once.insert(file.path.to_path_buf());
+                    Ok(())
+                }
+                // GCC's system-header marker changes diagnostic handling. Keep
+                // processing the declarations and macros in the header.
+                "pragma" if spell(args, &file.text) == ["GCC", "system_header"] => Ok(()),
+                _ => Err(gap(CoverageReason::UnsupportedDirective, &at)),
             }
-            "pragma" if spell(args, &file.text) == ["once"] => {
-                self.once.insert(file.path.to_path_buf());
-                Ok(())
-            }
-            _ => Err(gap(CoverageReason::UnsupportedDirective, &at)),
+        };
+        if self.recover && result.is_err() {
+            self.invalidate_macro_effects(name, args, &file.text);
         }
+        result
     }
 
     fn include(&mut self, file: &File, args: &[Token], at: &SourceSpan, depth: usize) -> Step {
@@ -636,8 +874,25 @@ impl Run<'_, '_> {
         let text = &file.text[literal.clone()];
         let entry = self
             .provider
-            .include_entry(&file.path, text, &self.unit.context.include_roots)
-            .map_err(|reason| gap(reason, &site))?;
+            .include_entry(&file.path, text, &self.unit.context.include_roots);
+        if self.recover
+            && match &entry {
+                Ok(entry) => self.provider.snapshot.is_mount_path(&entry.path),
+                Err(reason) => *reason == CoverageReason::MissingInclude,
+            }
+        {
+            if let Some(header) = standard::standard_header(text) {
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    self.unit.modeled_headers.entry(header)
+                {
+                    entry.insert(self.unit.output.len());
+                    self.record_gap(gap(CoverageReason::ModeledStandardHeader, &site));
+                }
+                self.forget_macro_inputs();
+                return Ok(());
+            }
+        }
+        let entry = entry.map_err(|reason| gap(reason, &site))?;
         self.unit.includes.push(IncludeSite {
             literal: site.clone(),
             target: entry.path.clone(),
@@ -649,53 +904,68 @@ impl Run<'_, '_> {
         &mut self,
         file: &File,
         name: &str,
-        args: &[Token],
+        args: Option<&[Token]>,
         at: SourceSpan,
         branches: &mut Vec<Branch>,
     ) -> Step {
         if name == "endif" {
-            if !args.is_empty() || branches.pop().is_none() {
+            if branches.pop().is_none() || !args.is_some_and(<[Token]>::is_empty) {
                 return Err(gap(CoverageReason::InvalidConditional, &at));
             }
             return Ok(());
         }
-        let opening = matches!(name, "if" | "ifdef" | "ifndef");
-        if opening {
-            let parent_active = branches.last().is_none_or(|branch| branch.active);
+        if matches!(name, "if" | "ifdef" | "ifndef") {
             branches.push(Branch {
                 opening: at.clone(),
-                parent_active,
-                taken: false,
-                active: false,
+                activity: Activity::Inactive,
+                remaining: branches
+                    .last()
+                    .map_or(Activity::Active, |branch| branch.activity),
                 saw_else: false,
             });
         }
         let branch = branches
             .last_mut()
             .ok_or_else(|| gap(CoverageReason::InvalidConditional, &at))?;
-        if branch.saw_else || name == "else" && !args.is_empty() {
+        if branch.saw_else || name == "else" && !args.is_some_and(<[Token]>::is_empty) {
+            if branch.remaining == Activity::Active {
+                branch.remaining = Activity::Possible;
+            }
+            branch.activity = branch.remaining;
             return Err(gap(CoverageReason::InvalidConditional, &at));
         }
         branch.saw_else = name == "else";
-        let (selected, consulted) = if branch.parent_active && !branch.taken {
-            if name == "else" {
-                (true, None)
-            } else {
-                self.condition(file, name, args)
-                    .ok_or_else(|| gap(CoverageReason::UnsupportedCondition, &at))?
+        let (selected, consulted) = if branch.remaining == Activity::Inactive {
+            (Some(false), None)
+        } else if name == "else" {
+            (Some(true), None)
+        } else {
+            match args.and_then(|args| self.condition(file, name, args)) {
+                Some((selected, consulted)) => (Some(selected), consulted),
+                None if self.recover => {
+                    if branch.remaining == Activity::Active {
+                        self.record_gap(gap(CoverageReason::UnsupportedCondition, &at));
+                    }
+                    (None, None)
+                }
+                None => return Err(gap(CoverageReason::UnsupportedCondition, &at)),
             }
-        } else {
-            (false, None)
         };
-        let outcome = if selected {
-            ArmOutcome::Taken
-        } else if !branch.parent_active {
-            ArmOutcome::Unevaluated
-        } else {
-            ArmOutcome::Skipped
+        // Even when the enclosing arm is possible, a false condition rules out
+        // this arm and a true condition rules out the remaining alternatives.
+        branch.activity = match selected {
+            Some(true) => std::mem::replace(&mut branch.remaining, Activity::Inactive),
+            Some(false) => Activity::Inactive,
+            None => {
+                branch.remaining = Activity::Possible;
+                Activity::Possible
+            }
         };
-        branch.active = selected;
-        branch.taken |= selected;
+        let outcome = match branch.activity {
+            Activity::Active => ArmOutcome::Taken,
+            Activity::Inactive => ArmOutcome::Skipped,
+            Activity::Possible => ArmOutcome::Unevaluated,
+        };
         self.unit.arms.push(ConditionalArm {
             directive: at,
             outcome,
@@ -725,7 +995,13 @@ impl Run<'_, '_> {
             }
             _ => return None,
         };
-        if !macro_name(name) || self.unknown_target_macro(name) {
+        if !macro_name(name)
+            || self.uncertain_macros.contains(name)
+            || self.unknown_target_macro(name)
+            || self.skipped_macro_inputs
+                && !self.macros.contains_key(name)
+                && !self.undefined_macros.contains(name)
+        {
             return None;
         }
         let binding = self.macros.get(name);
@@ -825,6 +1101,7 @@ impl Run<'_, '_> {
                 }),
             },
         );
+        self.uncertain_macros.remove(name);
         Ok(())
     }
 

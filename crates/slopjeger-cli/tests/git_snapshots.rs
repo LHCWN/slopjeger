@@ -70,17 +70,12 @@ fn write_files(root: &Path, files: &[(&str, &[u8])]) {
 }
 
 fn settings() -> Settings {
-    settings_with_coverage(false)
-}
-
-fn settings_with_coverage(strict_coverage: bool) -> Settings {
     Settings::new(
         CONFIG,
         "excluded/**\n",
         Overrides {
             only: vec!["bug.branch-clone".into(), "errors.lossy-conversion".into()],
             max_file_bytes: Some(2_048),
-            strict_coverage,
             ..Overrides::default()
         },
     )
@@ -534,7 +529,6 @@ fn incompatible_historical_names_preserve_eligible_siblings() {
         CONFIG,
         "excluded/**\nlegacy/*",
         Overrides {
-            strict_coverage: true,
             only: vec!["bug.branch-clone".into()],
             ..Overrides::default()
         },
@@ -592,20 +586,19 @@ fn incompatible_historical_names_preserve_eligible_siblings() {
                 "legacy/raw%FF.cpp"
             ]
         );
-        let strict = settings_with_coverage(true);
-        let strict_report = run(root, revision.trim(), &[], &strict, 1);
-        assert_eq!(strict_report.base.summary.exit_code, 2);
-        let selection = [PathBuf::from("valid.cpp")];
-        let selected = run(root, revision.trim(), &selection, &strict, 1);
-        assert!(selected.base.coverage.complete);
-        assert_eq!(selected.base.summary.exit_code, 0);
-        assert_eq!(selected.base.coverage.eligible_files, 1);
+        assert_eq!(comparison.base.summary.exit_code, 0);
     }
     #[cfg(unix)]
     {
         assert!(comparison.base.coverage.complete);
         assert_eq!(comparison.base.findings.len(), 4);
     }
+
+    let selection = [PathBuf::from("valid.cpp")];
+    let selected = run(root, revision.trim(), &selection, &settings, 1);
+    assert!(selected.base.coverage.complete);
+    assert_eq!(selected.base.summary.exit_code, 0);
+    assert_eq!(selected.base.coverage.eligible_files, 1);
 }
 
 #[test]
@@ -875,7 +868,7 @@ fn missing_sparse_index_trees_preserve_readable_inputs() {
         let (directory, file) = object.trim().split_at(2);
         fs::remove_file(root.join(".git/objects").join(directory).join(file)).unwrap();
 
-        let policy = settings_with_coverage(true);
+        let policy = settings();
         let comparison = run(root, "HEAD^", &[], &policy, 1);
         assert!(comparison.base.coverage.complete);
         assert_eq!(comparison.base.findings.len(), 2);
@@ -946,7 +939,7 @@ fn case_renamed_gitlink_stays_out_of_untracked_discovery() {
         let dir = root.join("Module");
         let permissions = fs::metadata(&dir).unwrap().permissions();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
-        let policy = settings_with_coverage(true);
+        let policy = settings();
         let reports = scan_git_snapshots(root, OsStr::new("HEAD"), &[], &policy, 1);
         fs::set_permissions(&dir, permissions).unwrap();
         let reports = reports.unwrap_or_else(|report| panic!("{:?}", report.errors));
@@ -1045,7 +1038,7 @@ fn corrupt_index_preserves_base_and_nonignored_worktree_files() {
     let damaged = b"invalid index contents";
     fs::write(&index, damaged).unwrap();
 
-    let comparison = run(root, "HEAD", &[], &settings_with_coverage(true), 2);
+    let comparison = run(root, "HEAD", &[], &settings(), 2);
     assert!(comparison.base.coverage.complete);
     assert_eq!(comparison.base.findings.len(), 2);
     assert_eq!(comparison.base.findings[0].path, "ignored.cpp");
@@ -1256,7 +1249,7 @@ fn incomplete_worktree_discovery_reports_each_directory_once() {
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
     fs::set_permissions(&tracked, fs::Permissions::from_mode(0o000)).unwrap();
     let denied = fs::read_dir(&dir).is_err();
-    let policy = settings_with_coverage(true);
+    let policy = settings();
     let reports = scan_git_snapshots(root, OsStr::new("HEAD"), &[], &policy, 1);
     let selected = scan_git_snapshots(
         root,
@@ -1515,6 +1508,57 @@ fn assert_range_bytes(site: &serde_json::Value, source: &[u8], bytes: &[u8]) {
 }
 
 #[test]
+fn review_resolves_external_headers_on_both_sides() {
+    let repo = TempDir::new().unwrap();
+    let sdk = TempDir::new().unwrap();
+    let root = repo.path();
+    fs::write(sdk.path().join("api"), HEADER).unwrap();
+    git(root, &["init", "--template="]);
+    write_files(
+        root,
+        &[
+            (".slopjeger.toml", CONFIG.as_bytes()),
+            ("main.cpp", b"#include <api>\n"),
+        ],
+    );
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "Base"]);
+    let current = CALLER.replace("<api.hpp>", "<api>");
+    fs::write(root.join("main.cpp"), &current).unwrap();
+
+    let report = review(
+        root,
+        &[
+            "--diff",
+            "HEAD",
+            "--only=errors.lossy-conversion",
+            "--external-include-path",
+            sdk.path().to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(report["comparison"]["base_coverage"]["eligible_files"], 1);
+    assert_eq!(report["comparison"]["base_coverage"]["complete"], true);
+    assert_eq!(report["coverage"]["eligible_files"], 1);
+    assert_eq!(report["coverage"]["complete"], true);
+    assert_eq!(report["comparison"]["counts"]["introduced"], 1);
+    let finding = &report["findings"][0];
+    assert_site_bytes(finding, root, b"return std::nullopt;");
+    let declaration = finding["related_locations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|site| site["role"] == "selected_declaration")
+        .unwrap();
+    assert_eq!(declaration["path"], "@external:/0/api");
+    assert_range_bytes(
+        declaration,
+        HEADER.as_bytes(),
+        b"std::expected<Value, Error> open(Path const&, int = 0);",
+    );
+}
+
+#[test]
 fn review_replays_source_policy_and_header_changes() {
     let repo = TempDir::new().unwrap();
     let root = repo.path();
@@ -1740,20 +1784,27 @@ fn review_leaves_competing_moves_and_unlocated_extra_occurrences_advisory() {
     assert_eq!(duplicate["excess_current"], 1);
     assert_eq!(duplicate["current"].as_array().unwrap().len(), 3);
     assert_eq!(report["coverage"]["issues"][0]["reason"], "invalid_utf8");
-    assert_eq!(
-        review(
-            root,
-            &[
-                "--diff",
-                "HEAD",
-                "--strict-coverage",
-                "--only",
-                "bug.branch-clone"
-            ],
-            2
-        )["errors"][0]["code"],
-        "strict_coverage"
+}
+
+#[test]
+fn baseline_keeps_unmatched_recovered_findings_uncertain() {
+    let repo = TempDir::new().unwrap();
+    let root = repo.path();
+    write_files(root, &[("main.cpp", b"int quiet() { return 0; }\n")]);
+    let rule = "bug.invalidated-iterator";
+    review(
+        root,
+        &["--write-baseline", "review.json", "--only", rule],
+        0,
     );
+    let source = b"#include <deque>\nint stale(std::deque<int>& d) {\n  auto it = d.begin();\n  d.push_back(1);\n  return *it;\n}\n";
+    write_files(root, &[("main.cpp", source)]);
+    let report = review(root, &["--baseline", "review.json", "--only", rule], 0);
+    assert_eq!(report["comparison"]["counts"]["introduced"], 0);
+    assert_eq!(report["comparison"]["counts"]["uncertain"], 1);
+    let finding = &report["findings"][0];
+    assert_eq!(finding["confidence"], "low");
+    assert_site_bytes(finding, root, b"*it");
 }
 
 #[test]
@@ -2143,7 +2194,7 @@ fn baseline_keeps_a_clone_uncertain_while_a_peer_is_unreadable() {
 }
 
 #[test]
-fn diff_text_reports_historical_skips_without_strict_coverage() {
+fn diff_text_summarizes_historical_skips() {
     let repo = TempDir::new().unwrap();
     let root = repo.path();
     git(root, &["init", "--template="]);
@@ -2163,9 +2214,10 @@ fn diff_text_reports_historical_skips_without_strict_coverage() {
     assert!(
         stdout
             .lines()
-            .any(|line| line == "base: historical.cpp: coverage invalid_utf8"),
+            .any(|line| line == "Base coverage: 0 analyzed, 0 partial, 1 skipped"),
         "{stdout}"
     );
+    assert!(!stdout.contains("historical.cpp"), "{stdout}");
 }
 
 #[test]
@@ -2255,7 +2307,9 @@ fn diff_introduces_a_finding_when_an_existing_overload_becomes_the_witness() {
     fs::write(root.join("api.hpp"), &changed).unwrap();
     let incomplete = review(root, &["--diff", "HEAD", "--only", rule], 0);
     assert_eq!(incomplete["comparison"]["counts"]["introduced"], 0);
-    assert_eq!(incomplete["comparison"]["counts"]["uncertain"], 4);
+    assert_eq!(incomplete["comparison"]["counts"]["resolved"], 0);
+    assert_eq!(incomplete["comparison"]["counts"]["uncertain"], 7);
+    assert_eq!(incomplete["summary"]["findings"], 4);
     assert!(incomplete["comparison"]["base_coverage"]["issues"]
         .as_array()
         .unwrap()
@@ -3145,11 +3199,7 @@ fn m3_review_keeps_sarif_exit_and_failure_details_in_sync_with_json() {
     git(root, &["commit", "-m", "base"]);
     fs::write(root.join("truncated.cpp"), "void truncated(").unwrap();
 
-    for args in [
-        &["--diff", "invalid-revision"][..],
-        &["--diff", "HEAD", "--strict-coverage"][..],
-        &["--workers", "0"][..],
-    ] {
+    for args in [&["--diff", "invalid-revision"][..], &["--workers", "0"][..]] {
         let json = review(root, args, 2);
         let sarif = review_format(root, args, 2, "sarif");
         let run = &sarif["runs"][0];
@@ -3164,6 +3214,15 @@ fn m3_review_keeps_sarif_exit_and_failure_details_in_sync_with_json() {
             json["errors"][0]["code"]
         );
     }
+    let args = ["--diff", "HEAD"];
+    let json = review(root, &args, 0);
+    let sarif = review_format(root, &args, 0, "sarif");
+    assert_eq!(json["coverage"]["partial_files"], 1);
+    assert_eq!(json["errors"], serde_json::json!([]));
+    assert_eq!(sarif["runs"][0]["properties"]["coverage"], json["coverage"]);
+    let invocation = &sarif["runs"][0]["invocations"][0];
+    assert_eq!(invocation["executionSuccessful"], true);
+    assert!(invocation["toolExecutionNotifications"].is_null());
 
     let failure = review_format(root, &["--only", "unknown.rule"], 2, "sarif");
     assert_eq!(
@@ -3401,7 +3460,6 @@ fn m3_review_keeps_semantic_only_production_coverage_complete() {
         &[
             "--diff",
             "HEAD",
-            "--strict-coverage",
             "--only",
             "tests.assertion-regression,errors.ignored-result",
         ],

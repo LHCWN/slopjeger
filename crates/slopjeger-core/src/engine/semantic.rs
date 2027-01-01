@@ -1,7 +1,7 @@
-use super::{suppression, FileReport};
+use super::{suppression, syntax_finding, FileReport};
 use crate::config::{digest, Settings};
 use crate::diagnostic::{Finding, Location, ReportError};
-use crate::frontend::lookup::{Lookup, Unresolved};
+use crate::frontend::lookup::Lookup;
 use crate::frontend::preprocess::{
     CoverageReason, Limits, Origin, Preprocessor, SourceSpan, TranslationUnit,
 };
@@ -9,9 +9,9 @@ use crate::project::{
     self,
     policy::{Enabled, ARCHITECTURE, NEW_CYCLE},
 };
-use crate::rules::{self, LocalContext, LocalObservation};
+use crate::rules::{self, LocalContext, LocalObservation, Rule, Syntax};
 use crate::source::{display_path, Coordinates, SourceEntry};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -21,6 +21,7 @@ pub(super) fn analyze(
     text: &str,
     settings: &Settings,
     result: &mut FileReport,
+    syntax_rules: &[&Rule],
     syntax_enabled: bool,
 ) -> bool {
     result.preprocessed = true;
@@ -31,31 +32,34 @@ pub(super) fn analyze(
             file_bytes: settings.active.max_file_bytes,
             ..Limits::default()
         },
-        Some(text),
+        text,
     );
     let mut locations = Locations {
         unit: &unit,
         coordinates: BTreeMap::new(),
     };
-    let lookup = match Lookup::new(&unit) {
-        Ok(lookup) => lookup,
-        Err(Unresolved::Preprocessing(reason)) => {
-            let location = unit
-                .coverage_gap()
-                .and_then(|gap| locations.get(&gap.at, None));
-            if reason == CoverageReason::ReadFailed {
-                result.errors.push(ReportError {
-                    code: "source_read_failed",
-                    message: format!(
-                        "could not read all preprocessing inputs for {}",
-                        result.path
-                    ),
-                    location: location.clone(),
-                });
-            }
-            result.issue(preprocess_reason(reason), location);
-            return false;
+    let recovered = !unit.is_complete();
+    for gap in unit.coverage_gaps() {
+        let location = locations.get(&gap.at, None);
+        if gap.reason == CoverageReason::ReadFailed
+            && !result
+                .errors
+                .iter()
+                .any(|error| error.code == "source_read_failed")
+        {
+            result.errors.push(ReportError {
+                code: "source_read_failed",
+                message: format!(
+                    "could not read all preprocessing inputs for {}",
+                    result.path
+                ),
+                location: location.clone(),
+            });
         }
+        result.issue(preprocess_reason(gap.reason), location);
+    }
+    let lookup = match Lookup::for_scan(&unit) {
+        Ok(lookup) => lookup,
         Err(_) => {
             result.reasons.insert("parser_unavailable");
             return false;
@@ -98,8 +102,8 @@ pub(super) fn analyze(
                         rule_id: rule.id,
                         rule_version: rule.version,
                         severity: rule.severity,
-                        confidence: "high",
-                        blocking: settings.active.rules[rule.id].blocking,
+                        confidence: if recovered { "low" } else { "high" },
+                        blocking: !recovered && settings.active.rules[rule.id].blocking,
                         path: primary.path,
                         range: primary.range,
                         message: rule.description,
@@ -111,7 +115,8 @@ pub(super) fn analyze(
                         fingerprint: digest(identity.as_bytes()),
                     });
                 }
-                Err(reason) => result.issue(reason, Some(primary)),
+                Err(reason) if !recovered => result.issue(reason, Some(primary)),
+                Err(_) => (),
             }
         }
     }
@@ -144,13 +149,70 @@ pub(super) fn analyze(
 
     // Keep architecture directives with the translation unit that observed
     // them. Included headers may have different active comments per entry.
+    let mut include_lines = BTreeMap::<_, BTreeSet<_>>::new();
+    if recovered && project.architecture {
+        for include in &unit.includes {
+            if let Some(site) = locations.get(&include.literal, None) {
+                include_lines
+                    .entry(site.path)
+                    .or_default()
+                    .insert(site.range.start.line);
+            }
+        }
+    }
     let mut pending = vec![root];
+    let syntax = Syntax {
+        text: unit.text(),
+        gtest_from: None,
+        gtest_overrides: Vec::new(),
+    };
     while let Some(node) = pending.pop() {
         if node.is_error() {
             continue;
         }
         if node.kind() != "comment" {
             pending.extend(rules::children(node).filter(|child| child.is_named()));
+            if !node.has_error() {
+                for rule in syntax_rules {
+                    let Some(check) = &rule.syntax else { continue };
+                    if check.node_kind != node.kind() || rule.id == "tests.trivial-assertion" {
+                        continue;
+                    }
+                    if unit.is_unconditional_entry_spelling(node.byte_range()) {
+                        continue;
+                    }
+                    let Some(observation) = (check.observe)(node, &syntax) else {
+                        continue;
+                    };
+                    let original = |range| {
+                        unit.origin(range)
+                            .filter(|origin| origin.expansion.is_none())
+                            .and_then(|origin| origin.spelling)
+                            .filter(|span| span.path.as_ref() == entry.path)
+                    };
+                    if rule.id == "simplify.redundant-return"
+                        && original(observation.range.start..node.end_byte()).is_none()
+                    {
+                        // Recovery can drop a statement between the return and closing brace.
+                        continue;
+                    }
+                    let Some(primary) =
+                        original(observation.range).and_then(|span| locations.get(&span, None))
+                    else {
+                        continue;
+                    };
+                    let related = observation
+                        .related
+                        .into_iter()
+                        .map(|range| original(range).and_then(|span| locations.get(&span, None)))
+                        .collect::<Option<Vec<_>>>();
+                    if let Some(related) = related {
+                        result
+                            .findings
+                            .push(syntax_finding(settings, rule, primary, related, !recovered));
+                    }
+                }
+            }
             continue;
         }
         let Some(span) = unit
@@ -177,6 +239,7 @@ pub(super) fn analyze(
         let parsed = suppression::parse(span.bytes, source, coordinates, &path, |id| {
             if in_entry {
                 !syntax_enabled
+                    || !unit.is_unconditional_entry_spelling(node.byte_range())
                     || id.is_none_or(|id| {
                         rules::get(id).is_some_and(|rule| rule.local.is_some())
                             || project::policy::is_project_rule(id)
@@ -188,6 +251,16 @@ pub(super) fn analyze(
             }
         });
         if let Some(parsed) = parsed {
+            if !in_entry
+                && recovered
+                && !parsed.as_ref().is_ok_and(|directive| {
+                    include_lines
+                        .get(&path)
+                        .is_some_and(|lines| lines.contains(&(directive.range.start.line + 1)))
+                })
+            {
+                continue;
+            }
             if project.architecture
                 && (!in_entry
                     || parsed.as_ref().is_ok_and(|directive| {
@@ -248,6 +321,7 @@ fn preprocess_reason(reason: CoverageReason) -> &'static str {
     match reason {
         CoverageReason::MissingEntry => "missing_preprocess_entry",
         CoverageReason::MissingInclude => "missing_include",
+        CoverageReason::ModeledStandardHeader => "modeled_standard_header",
         CoverageReason::UnsupportedInclude => "unsupported_include",
         CoverageReason::ReadFailed => "include_read_failed",
         CoverageReason::InvalidUtf8 => "invalid_include_utf8",

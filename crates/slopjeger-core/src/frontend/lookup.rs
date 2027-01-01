@@ -83,7 +83,13 @@ impl<'a> Lookup<'a> {
         if let Some(gap) = unit.coverage_gap() {
             return Err(Unresolved::Preprocessing(gap.reason));
         }
-        let tree = unit.parse().ok_or(Unresolved::ParserUnavailable)?;
+        Self::for_scan(unit)
+    }
+
+    pub(crate) fn for_scan(unit: &'a TranslationUnit) -> Result<Self> {
+        let tree = unit
+            .parse_recovered()
+            .ok_or(Unresolved::ParserUnavailable)?;
         Ok(Self {
             unit,
             tree,
@@ -121,6 +127,30 @@ impl<'a> Lookup<'a> {
     pub(crate) fn function_name(&self, function: Node<'_>) -> Result<&'a str> {
         let (declarator, _) = function_declarator(function)?;
         identifier(field(declarator, "declarator")?, self.unit.text())
+    }
+
+    pub(crate) fn modeled_container<'tree>(
+        &self,
+        ty: Node<'tree>,
+        body: Node<'_>,
+    ) -> Option<(crate::models::containers::Container<'a>, Node<'tree>)> {
+        let (path, template) = Name::split(ty, self.unit.text()).ok()?;
+        if path.parts != ["std"] || template.kind() != "template_type" {
+            return None;
+        }
+        let name = identifier(field(template, "name").ok()?, self.unit.text()).ok()?;
+        let model = crate::models::containers::Container::from_name(name)?;
+        let offset = ty.start_byte();
+        if !self.unit.modeled_header_before(model.header(), offset)
+            || !self.scopes().find(&["std"], name, offset).ok()?.is_empty()
+        {
+            return None;
+        }
+        if !path.absolute {
+            self.with_local_scope(body, |local| local.visible(&path, &[], offset))
+                .ok()?;
+        }
+        Some((model, field(template, "arguments").ok()?))
     }
 
     /// The outer statement and the use are connected by branches with no
@@ -241,6 +271,13 @@ impl<'a> Lookup<'a> {
             self.argument_types(call, &name, &[], &scopes)?;
         }
         let declarations = scopes.find(&["std"], "nullopt", expression.start_byte())?;
+        if declarations.is_empty()
+            && self
+                .unit
+                .modeled_header_before("optional", expression.start_byte())
+        {
+            return Ok(());
+        }
         let [declaration] = declarations.as_slice() else {
             return Err(Unresolved::NoCandidate);
         };
@@ -263,7 +300,7 @@ impl<'a> Lookup<'a> {
         let root = self.tree.root_node();
         let source = self.unit.text();
         let index = self.index.get_or_init(|| ScopeIndex::new(root, source));
-        Scopes::new(root, source, index)
+        Scopes::new(root, source, index, self.unit)
     }
 
     /// Resolve the exact range of a call expression in the preprocessed text.

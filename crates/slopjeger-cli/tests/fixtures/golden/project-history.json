@@ -23,8 +23,7 @@
       "design.duplicate-new-helper": {
         "blocking": false
       }
-    },
-    "strict_coverage": false
+    }
   },
   "comparison": {
     "base_coverage": {
@@ -90,7 +89,7 @@
       }
     ]
   },
-  "config_digest": "1493c193239c5d562c5c0086d0342af83649fcc230f406894941ebdd3580b6c3",
+  "config_digest": "f444e129984dc66a6834f1cfbb4dd6f3e0053ffe3eed8028d90ebbbc0c4a3862",
   "coverage": {
     "analyzed_bytes": 336,
     "analyzed_files": 4,

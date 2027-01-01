@@ -27,6 +27,13 @@ project_additions = [
     "errors.mixed-domain-channels",
     "errors.placeholder-success",
 ]
+review_additions = [
+    "architecture.forbidden-dependency",
+    "architecture.new-component-cycle",
+    "design.duplicate-new-helper",
+    "review.new-suppression",
+    "tests.assertion-regression",
+]
 
 [holdout.fmt]
 repository = "https://github.com/fmtlib/fmt"
@@ -46,3 +53,60 @@ root = "include/spdlog"
 suffix = ".h"
 exclude = "include/spdlog/fmt/bundled/"
 include_paths = ["include"]
+
+[revision_scan.llvm]
+repository = "https://github.com/llvm/llvm-project"
+license = "Apache-2.0 WITH LLVM-exception"
+policy = "llvm-sandbox.toml"
+roots = [
+    "llvm/include/llvm/SandboxIR",
+    "llvm/include/llvm/Transforms/Vectorize/SandboxVectorizer",
+    "llvm/lib/SandboxIR",
+    "llvm/lib/Transforms/Vectorize/SandboxVectorizer",
+    "llvm/unittests/Transforms/Vectorize/SandboxVectorizer",
+]
+suffixes = [".cpp", ".h"]
+
+[[revision_scan.llvm.pairs]]
+name = "llvm-sandbox-legality"
+base = "f79c67d7d0f3d6bf5770a43b43e394f5ac61451d"
+revision = "3108004264effc7c4e5925528386ef8f6e99eb6f"
+
+[[revision_scan.llvm.pairs]]
+name = "llvm-sandbox-seed-collector"
+base = "7b11125769870d23eb581f1ac7da9af041898e3f"
+revision = "94ebf40368050ed6b2f9c60e450901da44ffc8ce"
+
+[revision_scan.ability_runtime]
+repository = "https://gitcode.com/openharmony/ability_ability_runtime"
+license = "Apache-2.0"
+policy = "ability-runtime.toml"
+header_roots = ["."]
+roots = [
+    "frameworks/native/ability/ability_runtime/local_call_container.cpp",
+    "interfaces/inner_api/ability_manager/include",
+    "interfaces/kits/native/ability/ability_runtime",
+    "services/abilitymgr/include",
+    "services/abilitymgr/src/call_container.cpp",
+    "test/mock/services_abilitymgr_test/libs/aakit/include",
+    "test/mock/services_abilitymgr_test/libs/ability_scheduler_mock",
+    "test/unittest/call_container_test",
+]
+suffixes = [".cpp", ".h"]
+
+[[revision_scan.ability_runtime.pairs]]
+name = "ability-runtime-call-container"
+base = "57c9c0e79359b146423cbf99b7a73c2e2ef23a95"
+revision = "0424acd08c94af0f5152cf5a5f42780f6592e814"
+
+[revision_scan.hdf_core]
+repository = "https://github.com/openharmony/drivers_hdf_core"
+license = "GPL-2.0-only OR BSD-3-Clause"
+policy = "hdf-core.toml"
+roots = ["framework/tools/hc-gen/src"]
+suffixes = [".cpp", ".h"]
+
+[[revision_scan.hdf_core.pairs]]
+name = "hdf-core-hc-gen"
+base = "703f4ad451ed471e6abcf5ebce549ff14083e60b"
+revision = "93db9bfc61233f7942069f6d97d3bdae52027dcc"

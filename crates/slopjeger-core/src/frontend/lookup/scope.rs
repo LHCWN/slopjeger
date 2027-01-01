@@ -360,6 +360,7 @@ pub(super) struct Scopes<'tree, 's> {
     root: Node<'tree>,
     index: &'tree ScopeIndex<'s>,
     pub source: &'s str,
+    pub unit: &'s crate::frontend::preprocess::TranslationUnit,
 }
 
 #[derive(Clone, Copy)]
@@ -369,11 +370,17 @@ struct QueriedCall<'a, 's> {
 }
 
 impl<'tree, 's> Scopes<'tree, 's> {
-    pub fn new(root: Node<'tree>, source: &'s str, index: &'tree ScopeIndex<'s>) -> Self {
+    pub fn new(
+        root: Node<'tree>,
+        source: &'s str,
+        index: &'tree ScopeIndex<'s>,
+        unit: &'s crate::frontend::preprocess::TranslationUnit,
+    ) -> Self {
         Self {
             root,
             index,
             source,
+            unit,
         }
     }
 
