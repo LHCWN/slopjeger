@@ -68,3 +68,49 @@ jobs:
             https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json \
             --output "$RUNNER_TEMP/sarif-schema.json"
           python tools/validate-report-schema.py --sarif-schema "$RUNNER_TEMP/sarif-schema.json"
+
+  pilot-package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: rustup override set 1.95.0
+      - name: Install the Linux musl toolchain
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools binutils
+          rustup target add x86_64-unknown-linux-musl
+      - run: cargo fetch --locked
+      - run: python tools/test_package_pilot.py
+      - run: python tools/package-pilot.py
+      - name: Run the extracted musl executable without system libraries
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          fixtures="$PWD/crates/slopjeger-cli/tests/fixtures"
+          cd target/pilot-package
+          sha256sum -c ./*.tar.gz.sha256
+          archive=(./*.tar.gz)
+          extracted="$(mktemp -d)"
+          tar -xzf "${archive[0]}" -C "$extracted"
+          root="$(mktemp -d)"
+          install -m 755 "$extracted"/*/slopjeger "$root/slopjeger"
+          cp "$fixtures/branch-clone/main.cpp" "$root/"
+          sudo chroot "$root" /slopjeger --version
+          sudo chroot "$root" /slopjeger check . --only bug.branch-clone --format json > "$root/report.json"
+          cmp "$root/report.json" "$fixtures/golden/advisory.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pilot-${{ matrix.os }}
+          path: target/pilot-package/
+          if-no-files-found: error

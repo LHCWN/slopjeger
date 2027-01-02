@@ -4,6 +4,8 @@ A source-only C++ linter for reviewing code and Git changes. It reports findings
 
 SlopJeger draws inspiration from Pathologist (Trace), a static analyzer for exploring C and C++ call graphs and tracking how values flow between functions. [Explore Pathologist](https://github.com/Last-Humans-Coding-Under-White-Nights/pathologist)
 
+[Install a Linux or Windows pilot archive](docs/install.md)
+
 ## Install from source
 
 Install from the SlopJeger checkout with Rust 1.95.0 or later and a C/C++ build toolchain.

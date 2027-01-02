@@ -6,6 +6,7 @@ Start with the [product scope](product.md). The [workflow guide](workflows.md#av
 
 ## Using the linter
 
+- [Install and verify a pilot archive](install.md)
 - [Commands and deliverables](workflows.md)
 - [Configuration and suppressions](configuration.md)
 - [Reporting, coverage and exit codes](diagnostics.md) and [JSON schema](schemas/check-report-v1.schema.json)
